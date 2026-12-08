@@ -10,6 +10,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp()  # use the bundled rod list
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -77,7 +78,9 @@ def test_settings_add_quest_and_rod_saves_config(island):
     s.chips[2].setChecked(True)  # Shiny
     s.q_count.setValue(2)
     s._add_quest()
-    s.r_name.setText("Rapid Rod")
+    assert s.r_pick.count() > 100  # the bundled Fischipedia rod list
+    s.r_pick.setEditText("lucky rod")  # typed loosely
+    assert "Luck 177%" in s.r_stats.text()
     s.r_key.setText("2")
     s._add_rod()
     island.save_now()
@@ -85,7 +88,7 @@ def test_settings_add_quest_and_rod_saves_config(island):
     assert cfg["quest_fish"] == [{"name": "Pike", "mutations": ["Albino", "Mossy"], "sub_mutations": ["Shiny"],
                                   "count": 2}]
     assert cfg["quest"]["enabled"] is True
-    assert cfg["rod"] == [{"name": "Rapid Rod", "key": "2"}] and cfg["rods"]["active"] == "Rapid Rod"
+    assert cfg["rod"] == [{"name": "Lucky Rod", "key": "2"}] and cfg["rods"]["active"] == "Lucky Rod"
     assert island.play.rod_row.isVisibleTo(island.play)  # Play page offers the rod now
     s._remove("rod", 0)
     assert island.cfg["rods"]["active"] == ""
@@ -122,3 +125,25 @@ def test_hotkeys_accept_extra_keys():
     hk._fire(65)  # F7
     hk._fire(66)  # F8
     assert fired == ["menu", "pause", "stop"]
+
+
+def test_rod_list_update_uses_downloaded_list(island, monkeypatch):
+    from fischmacro import rodcatalog
+
+    def fake_fetch():
+        data = {"source": "Fischipedia", "fetched": "2026-12-08",
+                "rods": [{"name": "Brand New Rod", "luck": 300, "lure_speed": 50}]}
+        rodcatalog.save_catalog(data)
+        return data
+
+    monkeypatch.setattr(rodcatalog, "fetch_catalog", fake_fetch)
+    s = island.settings
+    try:
+        s._update_catalog()
+        end = time.monotonic() + 5
+        while s.r_pick.count() != 1 and time.monotonic() < end:
+            _pump(0.05)
+        assert s.r_pick.itemText(0) == "Brand New Rod"
+        assert "Fischipedia" in s.catalog_row.sub_label.text()
+    finally:
+        rodcatalog.cache_path().unlink(missing_ok=True)

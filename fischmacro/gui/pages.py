@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtCore import QEasingCurve, QProcess, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QCompleter, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import __version__
@@ -258,6 +258,7 @@ class PlayPage(QWidget):
 class SettingsPage(QWidget):
     changed = Signal()
     calibrate = Signal(list)  # extra CLI args for `calibrate`
+    _catalog_done = Signal(str, bool)  # from the download thread
 
     def __init__(self, app):
         super().__init__()
@@ -338,6 +339,9 @@ class SettingsPage(QWidget):
         self.q_mut.setPlaceholderText("Mutations, e.g. Albino")
         r1.addWidget(self.q_name, 3)
         r1.addWidget(self.q_mut, 3)
+        add = PillButton("Add", "primary", 28)
+        add.clicked.connect(self._add_quest)
+        r1.addWidget(add)
         fl.addLayout(r1)
         r2 = QHBoxLayout()
         r2.setSpacing(6)
@@ -345,11 +349,8 @@ class SettingsPage(QWidget):
         for ch in self.chips:
             r2.addWidget(ch)
         r2.addStretch(1)
-        self.q_count = Stepper(1, 1, 999, 1, "×")
+        self.q_count = Stepper(1, 1, 999, 1, "×", label_width=40)
         r2.addWidget(self.q_count)
-        add = PillButton("Add", "primary", 28)
-        add.clicked.connect(self._add_quest)
-        r2.addWidget(add)
         fl.addLayout(r2)
         cl.addWidget(form)
         lay.addWidget(c)
@@ -360,21 +361,41 @@ class SettingsPage(QWidget):
         self.rod_list = QVBoxLayout()
         self.rod_list.setSpacing(0)
         cl.addLayout(self.rod_list)
+        # Pick a rod from the Fischipedia list (type to search), then give its hotbar key.
         form = QWidget()
-        fr = QHBoxLayout(form)
-        fr.setContentsMargins(14, 10, 12, 10)
-        self.r_name = QLineEdit()
-        self.r_name.setPlaceholderText("Rod name")
-        self.r_key = QLineEdit()
+        fv = QVBoxLayout(form)
+        fv.setContentsMargins(14, 10, 12, 10)
+        fv.setSpacing(6)
+        fr = QHBoxLayout()
+        self.r_pick = QComboBox()
+        self.r_pick.setEditable(True)
+        self.r_pick.setInsertPolicy(QComboBox.NoInsert)
+        self.r_pick.lineEdit().setPlaceholderText("Choose a rod, or type to search")
+        self.r_pick.setMaxVisibleItems(12)
+        self.r_key = QLineEdit("1")
         self.r_key.setPlaceholderText("Key")
         self.r_key.setMaxLength(9)
-        self.r_key.setFixedWidth(64)
+        self.r_key.setFixedWidth(56)
+        self.r_key.setAlignment(Qt.AlignCenter)
+        self.r_key.setToolTip("The hotbar key that equips this rod")
         addr = PillButton("Add", "primary", 28)
         addr.clicked.connect(self._add_rod)
-        fr.addWidget(self.r_name, 1)
+        fr.addWidget(self.r_pick, 1)
         fr.addWidget(self.r_key)
         fr.addWidget(addr)
+        fv.addLayout(fr)
+        self.r_stats = QLabel("")
+        self.r_stats.setObjectName("faint")
+        self.r_stats.setWordWrap(True)
+        fv.addWidget(self.r_stats)
+        self.r_pick.currentTextChanged.connect(self._show_pick_stats)
         cl.addWidget(form)
+        cl.addWidget(separator())
+        self.catalog_btn = PillButton("Update", "secondary", 28)
+        self.catalog_btn.clicked.connect(self._update_catalog)
+        self.catalog_row = row("Rod list", self.catalog_btn, " ")
+        cl.addWidget(self.catalog_row)
+        self._load_catalog()
         cl.addWidget(separator())
         self.switch_n = Stepper(int(cfg["rods"]["switch_after_catches"]), 0, 1000, 5, " fish", "Never")
         self.switch_n.valueChanged.connect(lambda v: self._set("rods", "switch_after_catches", v))
@@ -400,6 +421,7 @@ class SettingsPage(QWidget):
         self.key_note.setObjectName("faint")
         lay.addWidget(self.key_note)
         lay.addStretch(1)
+        self._catalog_done.connect(self._on_catalog_done)
         self.refresh()
 
     # -- helpers
@@ -469,9 +491,13 @@ class SettingsPage(QWidget):
             bl.setSpacing(6)
             bl.addWidget(cal)
             bl.addWidget(x)
-            self.rod_list.addWidget(row(r["name"], box, f"Hotbar key {r['key']}"))
+            from ..rodcatalog import describe, find
+
+            info = find(getattr(self, "catalog", {}), r["name"])
+            sub = f"Hotbar key {r['key']}" + (f"  ·  {describe(info)}" if info and describe(info) else "")
+            self.rod_list.addWidget(row(r["name"], box, sub))
         if not cfg["rod"]:
-            l = QLabel("No rods yet. Add one to give it its own colours and tuning.")
+            l = QLabel("No rods yet. Choose the one you use below. Each rod gets its own colours and tuning.")
             l.setObjectName("faint")
             l.setContentsMargins(14, 10, 14, 4)
             l.setWordWrap(True)
@@ -515,29 +541,95 @@ class SettingsPage(QWidget):
         if len(self.app.cfg["quest"]["region"]) != 4:
             self.app.toast("Now calibrate the catch popup so it can read fish names")
 
+    # -- rod catalogue
+    def _load_catalog(self):
+        from ..rodcatalog import load_catalog
+
+        self.catalog = load_catalog()
+        names = [r["name"] for r in self.catalog["rods"]]
+        keep = self.r_pick.currentText()
+        self.r_pick.blockSignals(True)
+        self.r_pick.clear()
+        self.r_pick.addItems(names)
+        self.r_pick.setCurrentIndex(-1)
+        self.r_pick.setEditText(keep)
+        self.r_pick.blockSignals(False)
+        comp = QCompleter(names, self.r_pick)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchContains)
+        comp.popup().setStyleSheet(self.r_pick.view().styleSheet())
+        self.r_pick.setCompleter(comp)
+        src = self.catalog.get("source", "bundled")
+        when = self.catalog.get("fetched", "")
+        where = "the list that came with Fischy" if src == "bundled" else f"{src}, {when}"
+        self.catalog_row.sub_label.setText(f"{len(names)} rods from {where}")
+        self._show_pick_stats(self.r_pick.currentText())
+
+    def _show_pick_stats(self, name: str):
+        from ..rodcatalog import describe, find
+
+        rod = find(self.catalog, name) if name else None
+        text = describe(rod) if rod else ""
+        if rod and not text:
+            text = "Stats appear after you update the rod list from Fischipedia"
+        self.r_stats.setText(text)
+        self.r_stats.setVisible(bool(text))
+
+    def _update_catalog(self):
+        import threading
+
+        from ..rodcatalog import fetch_catalog
+
+        self.catalog_btn.setEnabled(False)
+        self.catalog_btn.setText("Updating…")
+
+        def work():
+            try:
+                data = fetch_catalog()
+                self._catalog_done.emit(f"Got {len(data['rods'])} rods from {data['source']}", True)
+            except Exception as e:
+                self._catalog_done.emit(f"Couldn't reach Fischipedia: {str(e)[:120]}", False)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_catalog_done(self, msg: str, ok: bool):
+        self.catalog_btn.setEnabled(True)
+        self.catalog_btn.setText("Update")
+        if ok:
+            self._load_catalog()
+            self.refresh()
+        self.app.toast(msg, color=theme.GREEN if ok else theme.ORANGE)
+
     def _add_rod(self):
         from ..keymap import key_code
+        from ..rodcatalog import find
 
-        name, key = self.r_name.text().strip(), self.r_key.text().strip().upper()
-        if not name or not key:
-            (self.r_name if not name else self.r_key).setFocus()
+        typed = self.r_pick.currentText().strip()
+        key = self.r_key.text().strip().upper()
+        if not typed or not key:
+            (self.r_pick if not typed else self.r_key).setFocus()
             return
+        known = find(self.catalog, typed)
+        name = known["name"] if known else typed  # use the wiki's spelling when we know the rod
         try:
             key_code(key)
         except ValueError:
-            self.app.toast(f"Unknown key {key!r}. Use a hotbar number like 2")
+            self.app.toast(f"Unknown key {key!r}. Use a hotbar number like 1")
             return
         if any(r["name"].lower() == name.lower() for r in self.app.cfg["rod"]):
-            self.app.toast("There's already a rod with that name")
+            self.app.toast("That rod is already in your list")
             return
         self.app.cfg["rod"].append({"name": name, "key": key})
         if not self.app.cfg["rods"]["active"]:
             self.app.cfg["rods"]["active"] = name
-        self.r_name.clear()
-        self.r_key.clear()
+        self.r_pick.setCurrentIndex(-1)
+        self.r_pick.setEditText("")
+        self.r_key.setText("1")
         self.app.save_soon()
         self.refresh()
         self.changed.emit()
+        if not known:
+            self.app.toast(f"Added {name}. It isn't in the Fischipedia list, so it has no stats")
 
 
 # --------------------------------------------------------------------------- More
