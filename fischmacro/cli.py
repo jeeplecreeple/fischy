@@ -394,6 +394,26 @@ def cmd_rods(args) -> int:
     return 0
 
 
+# ----------------------------------------------------------------------- update
+INSTALL_URL = "https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.sh"
+ARCHIVE_URL = "https://github.com/jeeplecreeple/fischy/archive/refs/heads/{branch}.tar.gz"
+
+
+def cmd_update(args) -> int:
+    url = ARCHIVE_URL.format(branch=args.branch)
+    pip = [sys.executable, "-m", "pip", "install", "--quiet"]
+    print(f"Updating fisch-macro {__version__} from {url} ...")
+    for extra in (["--force-reinstall", "--no-deps"], []):
+        r = subprocess.call(pip + extra + [url])
+        if r != 0:
+            return _die("update failed. You can also re-run the installer:\n"
+                        f"  curl -fsSL {INSTALL_URL} | bash")
+    out = subprocess.run([sys.executable, "-c", "import fischmacro; print(fischmacro.__version__)"],
+                         capture_output=True, text=True).stdout.strip()
+    print(f"Updated to {out or 'the latest version'}. Your config and tuning were kept.")
+    return 0
+
+
 # ----------------------------------------------------------------------- config
 def cmd_config(args) -> int:
     if args.reset:
@@ -485,6 +505,10 @@ def main(argv=None) -> int:
     t.add_argument("--reset-tuning", nargs="?", const="", metavar="ROD",
                    help="forget learned tuning for ROD (or all rods)")
     t.set_defaults(fn=cmd_rods)
+
+    t = sub.add_parser("update", help="update to the latest version from GitHub")
+    t.add_argument("--branch", default="main", help=argparse.SUPPRESS)
+    t.set_defaults(fn=cmd_update)
 
     t = sub.add_parser("config", parents=[common], help="show/edit/reset the config file")
     t.add_argument("--edit", action="store_true")

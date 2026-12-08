@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
-# fisch-macro installer.  Usage:  ./install.sh [--with-uinput | --no-uinput]
+# fisch-macro installer.
+#
+# One line, nothing to download first:
+#   curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.sh | bash
+# or from a checkout:
+#   ./install.sh [--with-uinput | --no-uinput]
+#
+# Run it again any time to update.
 set -euo pipefail
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ARCHIVE="${FISCH_MACRO_SOURCE:-https://github.com/jeeplecreeple/fischy/archive/refs/heads/${FISCH_MACRO_BRANCH:-main}.tar.gz}"
+# When piped from curl there is no source folder: install straight from GitHub instead.
+SRC_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/pyproject.toml" ]; then
+  SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+# Questions are read from the terminal, so they still work under `curl | bash`.
+TTY=""
+if [ -t 0 ]; then TTY=/dev/stdin; elif (exec </dev/tty) 2>/dev/null; then TTY=/dev/tty; fi
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fisch-macro"
 BIN_DIR="$HOME/.local/bin"
 PY="${PYTHON:-python3}"
@@ -11,7 +26,7 @@ for a in "$@"; do
   case "$a" in
     --with-uinput) UINPUT_CHOICE="yes" ;;
     --no-uinput)   UINPUT_CHOICE="no" ;;
-    -h|--help) echo "Usage: $0 [--with-uinput|--no-uinput]"; exit 0 ;;
+    -h|--help) echo "Usage: install.sh [--with-uinput|--no-uinput]"; exit 0 ;;
     *) echo "Unknown option: $a"; exit 1 ;;
   esac
 done
@@ -36,14 +51,26 @@ command -v "$PY" >/dev/null || die "python3 not found. $(distro_hint python3 pyt
 "$PY" -c 'import venv, ensurepip' 2>/dev/null \
   || die "Python venv support missing. $(distro_hint python3-venv python3 python)"
 
-bold "-> Creating virtualenv in $APP_DIR/venv"
 mkdir -p "$APP_DIR"
-"$PY" -m venv "$APP_DIR/venv"
+if [ -x "$APP_DIR/venv/bin/pip" ]; then
+  bold "-> Updating the existing install in $APP_DIR/venv"
+else
+  bold "-> Creating virtualenv in $APP_DIR/venv"
+  "$PY" -m venv "$APP_DIR/venv"
+fi
 VPIP="$APP_DIR/venv/bin/pip"
 "$VPIP" install --quiet --upgrade pip wheel
 
-bold "-> Installing fisch-macro"
-"$VPIP" install --quiet "$SRC_DIR"
+if [ -n "$SRC_DIR" ]; then
+  bold "-> Installing fisch-macro from $SRC_DIR"
+  PKG="$SRC_DIR"
+else
+  bold "-> Downloading and installing fisch-macro from GitHub"
+  PKG="$REPO_ARCHIVE"
+fi
+# Reinstall the package itself even if the version number didn't change, then its dependencies.
+"$VPIP" install --quiet --force-reinstall --no-deps "$PKG"
+"$VPIP" install --quiet "$PKG"
 
 bold "-> Installing evdev (for Wayland input + hotkeys)"
 if ! "$VPIP" install --quiet "evdev>=1.6"; then
@@ -80,7 +107,7 @@ if [ -w /dev/uinput ] && id -nG | grep -qw input; then
   bold "-> uinput access already OK"
 elif [ "$UINPUT_CHOICE" = "yes" ]; then
   setup_uinput
-elif [ "$UINPUT_CHOICE" = "ask" ] && [ -t 0 ]; then
+elif [ "$UINPUT_CHOICE" = "ask" ] && [ -n "$TTY" ]; then
   echo
   if [ "$NEED_UINPUT" = 1 ]; then
     echo "You're on Wayland: the macro needs /dev/uinput to send mouse/keyboard input to Roblox."
@@ -89,8 +116,14 @@ elif [ "$UINPUT_CHOICE" = "ask" ] && [ -t 0 ]; then
   fi
   echo "This adds a udev rule and puts you in the 'input' group. Note: programs in that group"
   echo "can read keyboard events, so only do this on a machine you trust."
-  read -r -p "Set up uinput now? [y/N] " ans
+  read -r -p "Set up uinput now? [y/N] " ans <"$TTY" || ans=""
   case "$ans" in [yY]*) setup_uinput ;; *) echo "Skipped. Re-run with --with-uinput later." ;; esac
+fi
+
+if ! command -v tesseract >/dev/null; then
+  echo
+  warn "Optional: the quest stop (stop on a specific fish) needs Tesseract OCR:"
+  warn "  $(distro_hint tesseract-ocr tesseract 'tesseract tesseract-data-eng')"
 fi
 
 echo
@@ -98,4 +131,5 @@ bold "Done! Next steps:"
 echo "  1. fisch-macro doctor        # check everything is detected"
 echo "  2. fisch-macro calibrate     # pick reel bar + colours (have the reel minigame on screen)"
 echo "  3. fisch-macro run -n 50     # fish until 50 catches   (F7 pause, F8 stop)"
-echo "See README.md for in-game settings."
+echo "Update later with: fisch-macro update"
+echo "In-game settings: https://github.com/jeeplecreeple/fischy#in-game-setup-fisch"

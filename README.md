@@ -8,15 +8,19 @@ It works only from **screen pixels and normal mouse/keyboard input**. It never r
 
 ## Install
 
+One line, nothing to download first:
+
 ```bash
-tar xzf fisch-macro.tar.gz && cd fisch-macro
-./install.sh            # asks whether to set up uinput (needed on Wayland)
+curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.sh | bash
 ```
 
+* It asks whether to set up uinput, which is needed on Wayland. Answer **y**, then **log out and back in**. To skip the question, add `-s -- --with-uinput` (or `--no-uinput`) after `bash`.
 * Installs into `~/.local/share/fisch-macro` (its own virtualenv) and adds the `fisch-macro` command to `~/.local/bin`.
-* On **Wayland**, answer **y** to the uinput question (or run `./install.sh --with-uinput`), then **log out and back in**.
 * Needs Python 3.10+ with venv (`sudo apt install python3-venv` on Debian/Ubuntu).
-* Uninstall: `./uninstall.sh`
+* **Update:** `fisch-macro update`, or run the same line again. Your config and tuning are kept.
+* **Uninstall:** `curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/uninstall.sh | bash`
+
+From a checkout instead: `git clone https://github.com/jeeplecreeple/fischy && cd fischy && ./install.sh`.
 
 Then:
 
@@ -155,8 +159,8 @@ On multi-monitor Wayland setups, `click` shake mode can put clicks in the wrong 
 | Bar jitters / reacts late | Lower `reel.lookahead` (0.08). |
 | Bar runs away from the fish | `reel.invert = true` |
 | Fish shows as `?` in `test-reel` | Short gaps are fine: the macro keeps predicting the fish for `reel.fish_coast` seconds. If it is `?` most of the time, run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
-| Roblox ignores input on Wayland | Needs uinput: `./install.sh --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
-| `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then re-run `./install.sh`. |
+| Roblox ignores input on Wayland | Needs uinput: run the install line with `bash -s -- --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
+| `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then run the install line again. |
 
 All settings, with comments: `fisch-macro config --edit`. Reset them: `fisch-macro config --reset`.
 
