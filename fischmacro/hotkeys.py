@@ -9,17 +9,24 @@ from .keymap import key_code
 
 
 class Hotkeys:
-    def __init__(self, pause_key: str, stop_key: str, on_pause, on_stop):
+    def __init__(self, pause_key: str, stop_key: str, on_pause, on_stop, extra: dict | None = None):
+        """`extra` maps more key names to callbacks, e.g. {"F6": toggle_menu}."""
         self.pause_code = key_code(pause_key)
         self.stop_code = key_code(stop_key)
         self.on_pause = on_pause
         self.on_stop = on_stop
+        self.extra = {key_code(k): cb for k, cb in (extra or {}).items()}
         self._running = False
         self._thread = None
         self.backend = None
 
+    def _codes(self) -> set[int]:
+        return {self.pause_code, self.stop_code, *self.extra}
+
     def _fire(self, code):
-        if code == self.pause_code:
+        if code in self.extra:
+            self.extra[code]()
+        elif code == self.pause_code:
             self.on_pause()
         elif code == self.stop_code:
             self.on_stop()
@@ -38,9 +45,7 @@ class Hotkeys:
             except OSError:
                 continue
             keys = d.capabilities().get(ecodes.EV_KEY, [])
-            if d.name.startswith("fisch-macro") or (
-                self.pause_code not in keys and self.stop_code not in keys
-            ):
+            if d.name.startswith("fisch-macro") or not (self._codes() & set(keys)):
                 d.close()
                 continue
             devices.append(d)
@@ -84,7 +89,7 @@ class Hotkeys:
             d = display.Display()
             root = d.screen().root
             catch = error.CatchError(error.BadAccess)
-            codes = {self.pause_code + 8: self.pause_code, self.stop_code + 8: self.stop_code}
+            codes = {c + 8: c for c in self._codes()}
             for kc in codes:
                 for mod in (0, X.Mod2Mask, X.LockMask, X.Mod2Mask | X.LockMask):
                     root.grab_key(kc, mod, True, X.GrabModeAsync, X.GrabModeAsync, onerror=catch)

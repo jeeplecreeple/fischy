@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fisch-macro"
-version = "1.1.0"
+version = "1.2.0"
 description = "Screen-reading auto-fisher for Roblox Fisch on Linux (X11 + Wayland / Sober)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,7 @@ dependencies = [
     "opencv-python>=4.8",
     "python-xlib>=0.33",
     "tomli-w>=1.0",
+    "PySide6-Essentials>=6.6",
     "tomli>=2.0; python_version < '3.11'",
 ]
 
@@ -24,5 +25,11 @@ uinput = ["evdev>=1.6"]
 [project.scripts]
 fisch-macro = "fischmacro.cli:main"
 
+[project.gui-scripts]
+fischy = "fischmacro.gui.app:main"
+
 [tool.setuptools]
-packages = ["fischmacro"]
+packages = ["fischmacro", "fischmacro.gui"]
+
+[tool.setuptools.package-data]
+"fischmacro.gui" = ["assets/*.svg"]

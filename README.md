@@ -1,8 +1,14 @@
-# fisch-macro
+# Fischy
 
-A Linux auto-fisher for Roblox **Fisch**. It casts, shakes, plays the reel minigame and stops once it hits your fish target or time limit.
+A Linux auto-fisher for Roblox **Fisch**, with a floating glass menu. It casts, shakes, plays the reel minigame and stops when it hits your fish target, time limit or quest fish.
 
 It works only from **screen pixels and normal mouse/keyboard input**. It never reads, writes or injects into the game's memory. Works on X11 and Wayland, including Roblox running through **Sober**.
+
+<p align="center"><img src="docs/play.png" width="420" alt="Fischy's menu bar with the Play panel open"> <img src="docs/running.png" width="420" alt="Fischy while fishing"></p>
+
+The menu is its own window floating above the game, not part of Roblox. Press **F6** to show or hide it. While fishing it tucks into a small status pill at the top of the screen that clicks pass straight through.
+
+<p align="center"><img src="docs/pill.png" width="360" alt="Status pill while fishing"></p>
 
 ---
 
@@ -17,16 +23,12 @@ curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.s
 * It asks whether to set up uinput, which is needed on Wayland. Answer **y**, then **log out and back in**. To skip the question, add `-s -- --with-uinput` (or `--no-uinput`) after `bash`.
 * Installs into `~/.local/share/fisch-macro` (its own virtualenv) and adds the `fisch-macro` command to `~/.local/bin`.
 * Needs Python 3.10+ with venv (`sudo apt install python3-venv` on Debian/Ubuntu).
-* **Update:** `fisch-macro update`, or run the same line again. Your config and tuning are kept.
+* **Update:** More → Update in the app, or run the same line again. Your config and tuning are kept.
 * **Uninstall:** `curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/uninstall.sh | bash`
 
 From a checkout instead: `git clone https://github.com/jeeplecreeple/fischy && cd fischy && ./install.sh`.
 
-Then:
-
-```bash
-fisch-macro doctor       # shows what was detected and any problems
-```
+Then open **Fischy** from your app menu. More → *Check setup* shows what was detected and any problems.
 
 ## In-game setup (Fisch)
 
@@ -36,13 +38,18 @@ fisch-macro doctor       # shows what was detected and any problems
 4. Play fullscreen or maximised, and don't move the window after calibrating.
 5. Keep the mouse pointer over the Roblox window, and keep Roblox focused while it runs.
 
-## Calibrate (do this once per rod / resolution)
+## Using the app
 
-```bash
-fisch-macro calibrate
-```
+Open **Fischy** from your app menu (or run `fischy`). The bar at the top has:
 
-Start fishing by hand. When the **reel minigame** is on screen, the countdown takes a screenshot. Then:
+| | |
+|---|---|
+| **Logo** | Opens or closes the panel |
+| **Play** | Live stats (caught, escaped, per minute, time), stop-after and time limits, which rod you're holding, the quest stop, and Start / Pause / Stop |
+| **Settings** | Shake mode, auto-tune, calibration, quest fish, rods and hotkeys. Changes save straight away |
+| **More** | Check setup, test screenshot, open the config file, update, quit |
+
+**First time:** Settings → Calibrate → *Reel bar and colours*. Start fishing by hand so the reel minigame is on screen when the 6-second countdown ends, then follow the steps. Each step's instructions are in the window's title:
 
 1. Drag a thin box over the reel bar track.
 2. Click **your bar** (the light box you move).
@@ -50,47 +57,45 @@ Start fishing by hand. When the **reel minigame** is on screen, the countdown ta
 4. *(Recommended)* box the **progress bar** and click its filled part. This makes the catch count exact.
 5. *(Optional, click-shake mode only)* box the area where SHAKE buttons appear.
 
-It shows what it detected (green = bar, red = fish) and saves to `~/.config/fisch-macro/config.toml`.
+Then press **Start fishing**. The menu hides and you get 5 seconds to click into Roblox.
 
-Check tracking live while you reel by hand (no input is sent):
-
-```bash
-fisch-macro test-reel
-```
-
-## Run
-
-```bash
-fisch-macro run                 # uses target_fish from config (default 100)
-fisch-macro run -n 50           # stop after 50 fish
-fisch-macro run -m 90           # stop after 90 minutes
-fisch-macro run -n 200 -m 120   # whichever comes first
-fisch-macro run --shake click   # click SHAKE buttons instead of UI navigation
-```
-
-You get 5 seconds to click into Roblox. Each catch is logged with a fish/min rate.
-
-| Control | How |
+| Key | Does |
 |---|---|
-| Pause / resume | **F7**, or `fisch-macro toggle` |
-| Stop | **F8**, or `fisch-macro stop`, or Ctrl+C in the terminal |
+| **F6** | Show / hide the menu |
+| **F7** | Pause / resume |
+| **F8** | Stop |
 
-F7 and F8 work through evdev (when you're in the `input` group) or X11 key grabs. If neither is available, bind `fisch-macro toggle` and `fisch-macro stop` to keyboard shortcuts in your desktop's settings. That works on any desktop.
+Hotkeys work through evdev (when you're in the `input` group) or X11 key grabs. If neither works on your desktop, bind `fisch-macro menu`, `fisch-macro toggle` and `fisch-macro stop` to keyboard shortcuts in your desktop's settings.
 
 The macro also stops on its own when:
 
-* it reaches `target_fish` or `max_minutes`, or
+* it reaches the stop-after count or time limit, or every quest fish is caught,
 * `max_failed_casts` casts in a row get no reel. Something is probably misaligned, so it stops instead of spamming.
 
-When it finishes, it runs `on_finish_command` if you set one. Example:
+<details>
+<summary>Terminal commands (optional)</summary>
+
+Everything the app does is also available from a terminal:
+
+```bash
+fisch-macro doctor              # what was detected and any problems
+fisch-macro calibrate           # reel bar + colours
+fisch-macro test-reel           # live tracking readout while you reel by hand (sends no input)
+fisch-macro run -n 50 -m 90     # fish without the app: stop after 50 fish or 90 minutes
+fisch-macro run --shake click   # click SHAKE buttons instead of UI navigation
+fisch-macro pause | resume | stop
+```
+
+When a run finishes it runs `on_finish_command` if you set one:
 
 ```toml
 on_finish_command = "notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'"
 ```
+</details>
 
 ## Rods
 
-Each rod can have its own profile with its hotbar key, its own reel colours and its own tuning.
+Each rod can have its own profile with its hotbar key, its own reel colours and its own tuning. In the app: Settings → Rods → type its name and hotbar key → **Add**, then **Calibrate** next to it. Pick the rod you're holding on the Play panel. From a terminal:
 
 ```bash
 fisch-macro calibrate --rod "Rapid Rod" --key 2   # make a profile and pick its colours
@@ -105,6 +110,8 @@ fisch-macro rods                                  # list rods and what auto-tune
 ## Quest stop (stop when you catch a specific fish)
 
 Tell it which fish you want, with any mutations, and it stops once it has caught enough of them. It reads the catch popup with OCR, so it needs Tesseract: `sudo apt install tesseract-ocr` (or your distro's `tesseract` package).
+
+In the app: Settings → Quest stop → type the fish name and mutations, tap the sub-mutations (Big, Giant, Shiny, Sparkling), set how many, **Add**. Then Settings → Calibrate → *Catch popup* once. From a terminal:
 
 ```bash
 fisch-macro quest add "Pike" --mutation Albino --sub-mutation Shiny --count 2
@@ -132,6 +139,8 @@ cast (hold LMB) → shake until reel bar appears → reel → count → repeat
 * **Counting:** if you picked the progress bar in `calibrate`, a reel counts as a catch only if the bar was at least 85% full when it ended. Without it, the macro estimates: a reel counts if the fish stayed inside your bar at least half the time (`reel.catch_min_inside`). Escapes are logged either way.
 
 ## Wayland notes
+
+The app runs its window through XWayland when it can, because Wayland doesn't let apps place an always-on-top window at the top of the screen. The glass looks see-through when your desktop has a compositor (all modern ones do).
 
 | Session | Capture | Input |
 |---|---|---|

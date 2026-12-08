@@ -81,7 +81,35 @@ fi
 
 mkdir -p "$BIN_DIR"
 ln -sf "$APP_DIR/venv/bin/fisch-macro" "$BIN_DIR/fisch-macro"
-bold "-> Installed command: $BIN_DIR/fisch-macro"
+ln -sf "$APP_DIR/venv/bin/fischy" "$BIN_DIR/fischy"
+bold "-> Installed commands: fischy (the app) and fisch-macro"
+
+# --- app launcher ------------------------------------------------------------
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+ICON_SRC="$("$APP_DIR/venv/bin/python" -c 'from fischmacro.gui import theme; print(theme.LOGO)' 2>/dev/null || true)"
+if [ -n "$ICON_SRC" ] && [ -f "$ICON_SRC" ]; then
+  mkdir -p "$DATA_HOME/icons/hicolor/scalable/apps" "$DATA_HOME/applications"
+  cp "$ICON_SRC" "$DATA_HOME/icons/hicolor/scalable/apps/fischy.svg"
+  cat > "$DATA_HOME/applications/fischy.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Fischy
+GenericName=Fisch auto-fisher
+Comment=Floating menu for the Fisch macro. Press F6 to show or hide it.
+Exec=$APP_DIR/venv/bin/fischy
+Icon=fischy
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=fischy
+DESKTOP
+  command -v update-desktop-database >/dev/null && update-desktop-database "$DATA_HOME/applications" 2>/dev/null || true
+  bold "-> Added Fischy to your app menu"
+fi
+
+# Qt's X11 plugin needs libxcb-cursor on some distros.
+if command -v ldconfig >/dev/null && ! ldconfig -p 2>/dev/null | grep -q libxcb-cursor; then
+  warn "The app may need libxcb-cursor: $(distro_hint libxcb-cursor0 xcb-util-cursor xcb-util-cursor)"
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on your PATH. Add this to ~/.bashrc or ~/.zshrc:"
@@ -128,8 +156,8 @@ fi
 
 echo
 bold "Done! Next steps:"
-echo "  1. fisch-macro doctor        # check everything is detected"
-echo "  2. fisch-macro calibrate     # pick reel bar + colours (have the reel minigame on screen)"
-echo "  3. fisch-macro run -n 50     # fish until 50 catches   (F7 pause, F8 stop)"
-echo "Update later with: fisch-macro update"
+echo "  Open Fischy from your app menu (or run: fischy)."
+echo "  F6 shows or hides its menu, F7 pauses, F8 stops."
+echo "  First time: Settings > Calibrate, with the reel minigame on screen."
+echo "Update later from More > Update in the app."
 echo "In-game settings: https://github.com/jeeplecreeple/fischy#in-game-setup-fisch"
