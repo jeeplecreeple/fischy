@@ -13,6 +13,40 @@ def color_mask(img: np.ndarray, rgb, tol: int) -> np.ndarray:
     return diff <= int(tol)
 
 
+def profile_mask(img: np.ndarray, profile, tol: int) -> np.ndarray:
+    """Like color_mask, but with one colour per row (top to bottom) for bars with a vertical gradient.
+    `profile` is a list of [R, G, B] rows; it is stretched to the image height."""
+    h = img.shape[0]
+    prof = np.asarray(profile, dtype=np.int16)[:, ::-1]  # RGB -> BGR
+    rows = np.minimum((np.arange(h) * len(prof)) // max(h, 1), len(prof) - 1)
+    diff = np.abs(img.astype(np.int16) - prof[rows][:, None, :]).max(axis=2)
+    return diff <= int(tol)
+
+
+def column_profile(crop: np.ndarray, x: int, half_width: int = 8, rows: int = 24) -> list[list[int]]:
+    """The bar's colour down each row at column x (median over a few columns, so an icon on the
+    bar matters less), as [R, G, B] rows."""
+    h, w = crop.shape[:2]
+    strip = crop[:, max(0, x - half_width): min(w, x + half_width + 1)].astype(np.float32)
+    med = np.median(strip, axis=1)  # h x 3, BGR
+    idx = np.linspace(0, h - 1, num=min(rows, h)).round().astype(int)
+    return [[int(c[2]), int(c[1]), int(c[0])] for c in med[idx]]
+
+
+def fit_fish_tolerance(crop: np.ndarray, fish_rgb, fish_x: int, default: int = 12) -> int:
+    """A fish tolerance tight enough that the rest of the strip (e.g. a dark track nearly the same
+    colour as the marker) doesn't match, but never below 4."""
+    target = np.array(fish_rgb[::-1], dtype=np.int16)
+    diff = np.abs(crop.astype(np.int16) - target).max(axis=2)
+    away = np.ones(crop.shape[1], bool)
+    away[max(0, fish_x - 10): fish_x + 11] = False
+    rest = diff[:, away]
+    if rest.size == 0:
+        return default
+    near = np.percentile(rest, 5)
+    return int(max(4, min(default, near - 1)))
+
+
 def _groups(cols: np.ndarray, max_gap: int) -> list[np.ndarray]:
     if cols.size == 0:
         return []
@@ -42,10 +76,16 @@ class ReelReading:
 def read_reel(img: np.ndarray, rc: dict) -> ReelReading:
     h, w = img.shape[:2]
 
-    bar_mask = color_mask(img, rc["bar_color"], rc["bar_tolerance"])
+    if rc.get("bar_profile"):
+        bar_mask = profile_mask(img, rc["bar_profile"], rc["bar_tolerance"])
+    else:
+        bar_mask = color_mask(img, rc["bar_color"], rc["bar_tolerance"])
     bar_cols = np.flatnonzero(bar_mask.sum(axis=0) >= max(1, int(h * rc["bar_min_fill"])))
     bar = None
-    gap = max(2, int(rc["bar_max_gap"] * w))
+    gap_frac = rc["bar_max_gap"]
+    if rc.get("bar_profile"):
+        gap_frac = max(gap_frac, 0.12)  # decorated bars: bridge an icon in the middle of the bar
+    gap = max(2, int(gap_frac * w))
     groups = _groups(bar_cols, gap)
     if groups:
         g = max(groups, key=lambda g: g[-1] - g[0])
@@ -54,12 +94,26 @@ def read_reel(img: np.ndarray, rc: dict) -> ReelReading:
             bar = (float(g[0]), float(g[-1]))
 
     fish_mask = color_mask(img, rc["fish_color"], rc["fish_tolerance"])
-    fish_cols = np.flatnonzero(fish_mask.sum(axis=0) >= max(1, int(h * rc["fish_min_fill"])))
+    fill = fish_mask.sum(axis=0)
+    # Columns nearly as full as the best one: the marker line, not icons or a patchy background.
+    is_fish = fill >= max(1, int(h * rc["fish_min_fill"]), int(0.7 * fill.max()))
+    fish_cols = np.flatnonzero(is_fish)
     fish = None
-    fgroups = _groups(fish_cols, 3)
-    if fgroups:
-        g = max(fgroups, key=len)
-        fish = float(g.mean())
+    # The fish marker is a narrow line. A wide run of matching columns is background (e.g. a dark
+    # track the same colour as the marker), so only narrow runs with non-matching sides count.
+    max_w = max(3, int(rc.get("fish_max_width", 0.04) * w))
+    best = None
+    for g in _groups(fish_cols, 1):
+        if len(g) > max_w:
+            continue
+        left, right = g[0] - 3, g[-1] + 3
+        if (left >= 0 and is_fish[left]) or (right < w and is_fish[right]):
+            continue
+        score = fill[g].mean()
+        if best is None or score > best[0]:
+            best = (score, g)
+    if best is not None:
+        fish = float(best[1].mean())
 
     return ReelReading(bar, fish, w)
 
