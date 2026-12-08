@@ -449,3 +449,24 @@ def test_gradient_bar_after_calibration():
         r = read_reel(_serenade_like(bar_x, 700, fish_x), rc)
         assert r.present and abs(r.bar[0] - bar_x) <= 2 and abs(r.bar[1] - (bar_x + 699)) <= 2, r.describe()
         assert r.fish is not None and abs(r.fish - (fish_x + 2.5)) <= 2, r.describe()
+
+
+def test_auto_calibration_finds_bar_and_fish():
+    import copy
+
+    from fischmacro.vision import auto_detect_reel
+
+    base = copy.deepcopy(C.DEFAULTS["reel"])
+    classic = np.zeros((30, 773, 3), np.uint8)
+    classic[:] = BG
+    classic[:, 200:380] = (241, 241, 241)
+    classic[3:-3, 298:303] = (91, 75, 67)
+    for img, bar, fish in ((classic, (200, 379), 300), (_serenade_like(100, 700, 400), (100, 799), 402.5)):
+        found = auto_detect_reel(img, base)
+        assert found, "auto-calibration found nothing"
+        r = read_reel(img, dict(base, **found))
+        assert abs(r.bar[0] - bar[0]) <= 2 and abs(r.bar[1] - bar[1]) <= 2, r.describe()
+        assert abs(r.fish - fish) <= 2, r.describe()
+    blank = np.zeros((30, 773, 3), np.uint8)
+    blank[:] = BG
+    assert auto_detect_reel(blank, base) is None

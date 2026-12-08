@@ -47,6 +47,82 @@ def fit_fish_tolerance(crop: np.ndarray, fish_rgb, fish_x: int, default: int = 1
     return int(max(4, min(default, near - 1)))
 
 
+def _otsu(values: np.ndarray) -> float:
+    v = np.sort(values.astype(np.float64))
+    best, thr = -1.0, float(v.mean())
+    for t in np.unique(v)[1:]:
+        lo, hi = v[v < t], v[v >= t]
+        score = lo.size * hi.size * (lo.mean() - hi.mean()) ** 2
+        if score > best:
+            best, thr = score, float(t)
+    return thr
+
+
+def auto_detect_reel(crop: np.ndarray, base_rc: dict) -> dict | None:
+    """Find the bar and the fish in a screenshot of the reel strip without any clicks.
+
+    The bar is the widest run of columns brighter than the track (icons on it are bridged);
+    its colours are taken row by row as a median over the whole bar, so icons don't matter.
+    The fish is a narrow line that stands out from the pixels on both sides of it down most of
+    its height. Returns the settings to use, or None if either can't be found.
+    """
+    h, w = crop.shape[:2]
+    if h < 4 or w < 40:
+        return None
+    img = crop.astype(np.int16)
+    col_lum = np.median(img.mean(axis=2), axis=0)
+    if col_lum.max() - col_lum.min() < 40:
+        return None
+    bright = np.flatnonzero(col_lum >= _otsu(col_lum))
+    groups = _groups(bright, max(2, int(0.12 * w)))
+    if not groups:
+        return None
+    g = max(groups, key=lambda g: g[-1] - g[0])
+    b0, b1 = int(g[0]), int(g[-1])
+    if not (base_rc["bar_min_width"] * w <= b1 - b0 + 1 <= base_rc["bar_max_width"] * w):
+        return None
+    bar_cols = g
+    med = np.median(img[:, bar_cols], axis=1)  # h x 3 BGR
+    idx = np.linspace(0, h - 1, num=min(24, h)).round().astype(int)
+    profile = [[int(c[2]), int(c[1]), int(c[0])] for c in med[idx]]
+    mid = med[h // 2]
+    bar_color = [int(mid[2]), int(mid[1]), int(mid[0])]
+
+    # Fish: differs from the pixels k columns left AND right of it, down most of the column.
+    # Several k, as the line is a few pixels wide on one screen and more on a bigger one.
+    frac = np.zeros(w)
+    for k in (3, 6, 10, 16, 24):
+        if w <= 2 * k + 1:
+            break
+        left = np.abs(img[:, k:-k] - img[:, :-2 * k]).max(axis=2) > 40
+        right = np.abs(img[:, k:-k] - img[:, 2 * k:]).max(axis=2) > 40
+        frac[k:-k] = np.maximum(frac[k:-k], (left & right).mean(axis=0))
+    cand = np.flatnonzero(frac >= 0.7)
+    best = None
+    for fg in _groups(cand, 1):
+        if len(fg) > max(3, int(base_rc.get("fish_max_width", 0.04) * w)):
+            continue
+        # While reeling the fish is usually in the bar; the strip's own frame lines are not.
+        score = frac[fg].mean() + (1.0 if b0 <= fg.mean() <= b1 else 0.0)
+        if fg[0] < 0.03 * w or fg[-1] > 0.97 * w:
+            score -= 1.0
+        if best is None or score > best[0]:
+            best = (score, fg)
+    if best is None:
+        return None
+    fg = best[1]
+    fx = int(round(fg.mean()))
+    pix = img[:, fg].reshape(-1, 3)
+    fc = np.median(pix, axis=0)
+    fish_color = [int(fc[2]), int(fc[1]), int(fc[0])]
+    found = {"bar_color": bar_color, "bar_profile": profile, "fish_color": fish_color,
+             "fish_tolerance": fit_fish_tolerance(crop, fish_color, fx)}
+    check = read_reel(crop, dict(base_rc, **found))
+    if not check.present or check.fish is None or abs(check.fish - fx) > 3:
+        return None
+    return found
+
+
 def _groups(cols: np.ndarray, max_gap: int) -> list[np.ndarray]:
     if cols.size == 0:
         return []

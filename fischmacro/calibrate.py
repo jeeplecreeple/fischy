@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region, save
-from .vision import column_profile, fit_fish_tolerance, progress_fraction, read_reel
+from .vision import auto_detect_reel, column_profile, fit_fish_tolerance, progress_fraction, read_reel
 
 WIN = "fisch-macro calibrate"
 
@@ -105,6 +105,48 @@ def _preview(rc, crop):
     return reading
 
 
+def _try_auto(cfg, rod, shot, mon, offset):
+    """Look for the bar and fish by themselves where the reel usually is. Returns
+    (region, settings) if found and the user accepts the preview, else None."""
+    import cv2
+
+    from .rods import reel_settings
+
+    regions = []
+    if cfg["reel"]["region"]:
+        regions.append(resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon))
+    regions.append(resolve_region([], DEFAULT_REEL_FRACTION, mon))
+    for region in regions:
+        rx, ry, rw, rh = region
+        crop = shot[ry - offset[1]: ry - offset[1] + rh, rx - offset[0]: rx - offset[0] + rw]
+        if not crop.size:
+            continue
+        found = auto_detect_reel(crop, reel_settings(cfg, rod))
+        if not found:
+            continue
+        rc = dict(reel_settings(cfg, rod), **found)
+        reading = read_reel(crop, rc)
+        vis = crop.copy()
+        l, r = (int(v) for v in reading.bar)
+        cv2.rectangle(vis, (l, 0), (r, vis.shape[0] - 1), (0, 255, 0), 2)
+        x = int(reading.fish)
+        cv2.line(vis, (x, 0), (x, vis.shape[0] - 1), (0, 0, 255), 2)
+        h, w = vis.shape[:2]
+        big = cv2.resize(vis, None, fx=min(1600 / w, 8.0), fy=max(1.0, 220 / h), interpolation=cv2.INTER_NEAREST)
+        print(f"\n>> Auto-calibration found: {reading.describe()} (green = your bar, red = fish)")
+        print("   ENTER/SPACE = use it, M = pick by hand instead")
+        win = _title("Auto-calibrated: green = your bar, red = fish. ENTER = use it, M = pick by hand")
+        cv2.imshow(win, big)
+        k = cv2.waitKey(0) & 0xFF
+        cv2.destroyWindow(win)
+        cv2.waitKey(1)
+        if k in (13, 10, 32):
+            return list(region), found
+        return None
+    print("\n   Couldn't find the reel bar by itself, so pick it by hand.")
+    return None
+
+
 def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5,
               rod_name: str | None = None):
     import cv2
@@ -144,7 +186,11 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
             continue
         break
 
-    reel = _select("1/5  Select the REEL BAR strip (the whole track the bar moves along, keep it thin)",
+    auto = _try_auto(cfg, rod, shot, mon, offset)
+    if auto:
+        cfg["reel"]["region"], found = auto
+        colours.update(found)
+    reel = None if auto else _select("1/5  Select the REEL BAR strip (the whole track the bar moves along, keep it thin)",
                    disp, scale, offset)
     if reel:
         cfg["reel"]["region"] = reel
@@ -152,7 +198,7 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     rx, ry, rw, rh = reel_abs
     crop = shot[ry - offset[1]: ry - offset[1] + rh, rx - offset[0]: rx - offset[0] + rw]
 
-    if crop.size:
+    if crop.size and not auto:
         picked = _pick_color("2/5  Click on YOUR BAR (the box you control), on a plain part away from icons",
                              crop, want_x=True)
         if picked:
