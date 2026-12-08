@@ -4,4 +4,4 @@ It only looks at pixels on screen and sends ordinary mouse/keyboard input.
 It never reads or writes the game's memory.
 """
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"

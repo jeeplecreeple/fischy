@@ -120,7 +120,7 @@ COMMENTS = {
     "general.max_failed_casts": "Stop if this many casts in a row get no bite (something is wrong)",
     "general.on_finish_command": "Shell command run when finished. {caught}, {minutes}, {reason} are filled in.\n# e.g. \"notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'\"",
     "general.log_file": "Also append the log to this file (empty = off)",
-    "backend": "auto | mss | grim  (capture)   and   auto | uinput | x11  (input)",
+    "backend": "auto | mss | grim | portal  (capture)   and   auto | uinput | x11  (input)",
     "backend.monitor": "Monitor index for default regions/calibration (1 = primary)",
     "backend.mss_backend": "How mss grabs the screen: auto | xshmgetimage | xgetimage | xlib\n# auto tries them in that order and keeps the first that is not black",
     "hotkeys": "Global hotkeys (physical key names). Also: `fisch-macro pause|resume|stop` from any terminal/shortcut",
@@ -248,8 +248,8 @@ def validate(cfg: dict) -> list[str]:
     errors = []
     if cfg["shake"]["mode"] not in ("navigation", "click", "none"):
         errors.append("shake.mode must be navigation, click or none")
-    if cfg["backend"]["capture"] not in ("auto", "mss", "grim"):
-        errors.append("backend.capture must be auto, mss or grim")
+    if cfg["backend"]["capture"] not in ("auto", "mss", "grim", "portal"):
+        errors.append("backend.capture must be auto, mss, grim or portal")
     if cfg["backend"].get("mss_backend", "auto") not in ("auto", "xshmgetimage", "xgetimage", "xlib"):
         errors.append("backend.mss_backend must be auto, xshmgetimage, xgetimage or xlib")
     if cfg["backend"]["input"] not in ("auto", "uinput", "x11"):

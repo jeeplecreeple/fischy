@@ -62,8 +62,8 @@ class Engine(QObject):
             from ..capture import looks_black
 
             if looks_black(cap.grab_monitor()):
-                self.log.emit("Warning: the screen capture is black. Run More → Check setup and "
-                              "try backend.mss_backend = \"xgetimage\" in the config.")
+                self.log.emit("Warning: the screen capture is black. Run More → Check setup "
+                              "to see what's missing.")
         except Exception as e:
             self.log.emit(f"Warning: test screen grab failed: {e}")
         try:

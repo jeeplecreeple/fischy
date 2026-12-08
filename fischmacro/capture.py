@@ -138,28 +138,57 @@ def looks_black(img: np.ndarray) -> bool:
     return img.size == 0 or float(img.mean()) < 2.0
 
 
+KINDS = ("auto", "mss", "grim", "portal")
+
+
+def _portal(monitor_index):
+    from .portal import PortalCapture
+
+    return PortalCapture(monitor_index)
+
+
 def open_capture(kind: str = "auto", monitor_index: int = 1, mss_backend: str = "auto"):
-    errors = []
-    if kind in ("auto", "mss"):
+    """Open a capture backend. `auto` tries mss, then grim, then the screen-sharing portal (Wayland),
+    and keeps the first that shows a real picture. If all of them only see black, the first that
+    opened is returned anyway, so the caller can warn about it."""
+    makers = {
+        "mss": lambda: MssCapture(monitor_index, mss_backend),
+        "grim": lambda: GrimCapture(monitor_index),
+        "portal": lambda: _portal(monitor_index),
+    }
+    if kind != "auto":
+        if kind not in makers:
+            raise RuntimeError(f"unknown capture backend {kind!r}")
         try:
-            cap = MssCapture(monitor_index, mss_backend)
-            if kind == "auto" and looks_black(cap.grab_monitor()) and shutil.which("grim"):
-                cap.close()
-                return GrimCapture(monitor_index)
-            return cap
-        except Exception as e:  # no X display etc.
-            if kind == "mss":
-                raise RuntimeError(f"mss capture failed: {e}") from e
-            errors.append(f"mss: {e}")
-    if kind in ("auto", "grim"):
-        try:
-            return GrimCapture(monitor_index)
+            return makers[kind]()
         except Exception as e:
-            if kind == "grim":
-                raise RuntimeError(f"grim capture failed: {e}") from e
-            errors.append(f"grim: {e}")
+            raise RuntimeError(f"{kind} capture failed: {e}") from e
+
+    order = ["mss"]
+    if shutil.which("grim"):
+        order.append("grim")
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        order.append("portal")
+    errors, black = [], None
+    for name in order:
+        try:
+            cap = makers[name]()
+            ok = not looks_black(cap.grab_monitor())
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+            continue
+        if ok:
+            if black is not None:
+                black.close()
+            return cap
+        errors.append(f"{name}: only black")
+        if black is None:
+            black = cap
+        else:
+            cap.close()
+    if black is not None:
+        return black
     hint = ""
     if os.environ.get("XDG_SESSION_TYPE") == "wayland":
-        hint = (" On Wayland, run Sober through XWayland (see README) so mss can see it,"
-                " or install grim if you use a wlroots compositor.")
+        hint = " On GNOME or KDE Wayland, the screen-sharing portal is needed; see `fisch-macro doctor`."
     raise RuntimeError("No screen capture backend works (" + "; ".join(errors) + ")." + hint)

@@ -266,6 +266,9 @@ def cmd_doctor(args) -> int:
     except Exception as e:
         print(f"mss:       not importable - {e}")
     print(f"grim:      {'found' if shutil.which('grim') else 'not found'}")
+    from .portal import status as portal_status
+
+    print(f"portal:    {portal_status()}")
     print(f"tesseract: {'found' if shutil.which('tesseract') else 'not found (only needed for the quest stop)'}")
     if shutil.which("flatpak"):
         r = subprocess.run(["flatpak", "info", "org.vinegarhq.Sober"], capture_output=True)
@@ -499,7 +502,7 @@ def main(argv=None) -> int:
     r.add_argument("-n", "--target", type=int, help="stop after N fish (0 = no limit)")
     r.add_argument("-m", "--minutes", type=float, help="stop after M minutes")
     r.add_argument("--shake", choices=["navigation", "click", "none"])
-    r.add_argument("--capture", choices=["auto", "mss", "grim"])
+    r.add_argument("--capture", choices=["auto", "mss", "grim", "portal"])
     r.add_argument("--input", choices=["auto", "uinput", "x11"])
     r.add_argument("--delay", type=float, help="seconds before starting")
     r.add_argument("--no-hotkeys", action="store_true")
