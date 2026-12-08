@@ -69,6 +69,7 @@ DEFAULTS: dict = {
     "reel": {
         "region": [],
         "bar_color": [241, 241, 241],
+        "bar_profile": [],
         "bar_tolerance": 18,
         "bar_min_fill": 0.35,
         "bar_min_width": 0.04,
@@ -77,6 +78,7 @@ DEFAULTS: dict = {
         "fish_color": [67, 75, 91],
         "fish_tolerance": 12,
         "fish_min_fill": 0.25,
+        "fish_max_width": 0.04,
         "deadzone": 0.15,
         "lookahead": 0.15,
         "fish_coast": 0.6,
@@ -138,6 +140,7 @@ COMMENTS = {
     "reel": "Reel minigame. Colours are [R, G, B]. Use `fisch-macro calibrate` to pick them",
     "reel.region": "[x, y, w, h] thin strip covering the reel bar. [] = default",
     "reel.bar_color": "Colour of YOUR bar (the light/white box you move)",
+    "reel.bar_profile": "Bar colour row by row, top to bottom, for bars with a gradient (e.g. Serenade rods).\n# Filled in by calibrate; empty = use bar_color",
     "reel.fish_color": "Colour of the fish marker (thin dark line/icon)",
     "reel.deadzone": "Fraction of the bar width the fish may drift from centre before correcting",
     "reel.lookahead": "Seconds of motion prediction (raise if it overshoots late, lower if it jitters)",

@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region, save
-from .vision import progress_fraction, read_reel
+from .vision import column_profile, fit_fish_tolerance, progress_fraction, read_reel
 
 WIN = "fisch-macro calibrate"
 
@@ -44,8 +44,9 @@ def _select(title: str, img, scale: float, offset):
     return [ox + int(x / scale), oy + int(y / scale), max(1, int(w / scale)), max(1, int(h / scale))]
 
 
-def _pick_color(title: str, crop):
-    """Show a stretched crop and return the [R,G,B] under the first click (3x3 median)."""
+def _pick_color(title: str, crop, want_x: bool = False):
+    """Show a stretched crop and return the [R,G,B] under the first click (3x3 median),
+    or ([R,G,B], x) with want_x."""
     import cv2
 
     h, w = crop.shape[:2]
@@ -71,6 +72,8 @@ def _pick_color(title: str, crop):
             patch = crop[max(0, y - 1): y + 2, max(0, x - 1): x + 2].reshape(-1, 3)
             b, g, r = np.median(patch, axis=0)
             color = [int(r), int(g), int(b)]
+            if want_x:
+                color = (color, x)
             break
         if k in (27, ord("c"), ord("C")):
             break
@@ -150,12 +153,17 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     crop = shot[ry - offset[1]: ry - offset[1] + rh, rx - offset[0]: rx - offset[0] + rw]
 
     if crop.size:
-        c = _pick_color("2/5  Click on YOUR BAR (the light box you control)", crop)
-        if c:
-            colours["bar_color"] = c
-        c = _pick_color("3/5  Click on the FISH marker (thin dark line/icon)", crop)
-        if c:
-            colours["fish_color"] = c
+        picked = _pick_color("2/5  Click on YOUR BAR (the box you control), on a plain part away from icons",
+                             crop, want_x=True)
+        if picked:
+            colours["bar_color"], x = picked
+            # Row-by-row colours too, so bars with a gradient (Serenade rods etc.) are matched.
+            colours["bar_profile"] = column_profile(crop, x)
+        picked = _pick_color("3/5  Click on the FISH marker (the thin line that moves on its own)", crop,
+                             want_x=True)
+        if picked:
+            colours["fish_color"], x = picked
+            colours["fish_tolerance"] = fit_fish_tolerance(crop, colours["fish_color"], x)
         _preview(reel_settings(cfg, rod), crop)
 
     prog = _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"

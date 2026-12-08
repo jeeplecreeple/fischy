@@ -417,3 +417,35 @@ def test_no_input_while_other_window_focused():
     m.focus = focus
     assert m.run() == "target reached" and taps
     assert any("isn't the focused window" in s for s in log_lines)
+
+
+def _serenade_like(bar_x, bar_w, fish_x, w=1200, h=60):
+    """Gradient bar with an icon in its middle, on a dark track close to the fish's colour."""
+    img = np.zeros((h, w, 3), np.uint8)
+    img[:] = (46, 26, 8)  # BGR dark navy track
+    top, bottom = np.array([241, 227, 77]), np.array([199, 115, 5])  # BGR cyan -> blue
+    grad = (top + (bottom - top) * np.linspace(0, 1, h)[:, None]).astype(np.uint8)
+    img[:, bar_x:bar_x + bar_w] = grad[:, None, :]
+    c = bar_x + bar_w // 2
+    img[h // 4:, c - 50:c + 50] = (240, 212, 65)  # the butterfly icon
+    img[h // 3: 2 * h // 3, bar_x + 40: bar_x + 70] = (38, 23, 2)  # the arrow, fish-coloured
+    img[:, fish_x:fish_x + 6] = (40, 23, 1)
+    return img
+
+
+def test_gradient_bar_after_calibration():
+    import copy
+
+    from fischmacro.vision import column_profile, fit_fish_tolerance
+
+    rc = copy.deepcopy(C.DEFAULTS["reel"])
+    sample = _serenade_like(100, 700, 300)
+    assert not read_reel(sample, rc).present  # one bar colour can't match a gradient
+    rc["bar_profile"] = column_profile(sample, 150)
+    rc["bar_color"] = [77, 227, 241]
+    rc["fish_color"] = [1, 23, 40]
+    rc["fish_tolerance"] = fit_fish_tolerance(sample, rc["fish_color"], 302)
+    for bar_x, fish_x in ((100, 300), (50, 900), (450, 200), (400, 1150), (0, 360)):
+        r = read_reel(_serenade_like(bar_x, 700, fish_x), rc)
+        assert r.present and abs(r.bar[0] - bar_x) <= 2 and abs(r.bar[1] - (bar_x + 699)) <= 2, r.describe()
+        assert r.fish is not None and abs(r.fish - (fish_x + 2.5)) <= 2, r.describe()
