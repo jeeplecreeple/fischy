@@ -94,3 +94,81 @@ def test_bite_timeout_follows_lure_speed():
     assert R.bite_timeout_for({"lure_speed": 70}, 30) < 30 < R.bite_timeout_for({"lure_speed": -10}, 30)
     assert R.bite_timeout_for({"name": "x"}, 30) == 30
     assert R.bite_timeout_for(None, 30) == 30
+
+
+# A rod page's source, as MediaWiki returns it (Fischipedia/Fandom style infobox template).
+LUCKY_WIKITEXT = """{{Rod Infobox
+|image = Lucky Rod.png
+|price = 4,500{{C$}}
+|lure_speed = 20%
+|luck = 177%<ref>Patch notes</ref>
+|control = 0.07
+|resilience = 7%
+|max_kg = 175
+|passive = [[Passives|None]]
+}}
+The '''Lucky Rod''' is a rod sold at [[Moosewood]]."""
+
+FANDOM_INFOBOX = """<aside class="portable-infobox"><h2 class="pi-title">Steady Rod</h2>
+<div class="pi-item pi-data"><h3 class="pi-data-label pi-secondary-font">Lure Speed</h3>
+<div class="pi-data-value pi-font">-10%</div></div>
+<div class="pi-item pi-data"><h3 class="pi-data-label">Luck</h3><div class="pi-data-value">35%</div></div>
+<div class="pi-item pi-data"><h3 class="pi-data-label">Control</h3><div class="pi-data-value">0.05</div></div>
+</aside>"""
+
+TABLE_INFOBOX = """<table class="infobox"><tr><th colspan="2">Rapid Rod</th></tr>
+<tr><th>Lure Speed</th><td>45%</td></tr><tr><th>Luck</th><td>&minus;30%</td></tr>
+<tr><th>Resilience</th><td>-20%</td></tr></table>"""
+
+
+def test_reads_rod_page_infoboxes():
+    w = R.parse_infobox_wikitext(LUCKY_WIKITEXT)
+    assert w == {"price": "4,500C$", "lure_speed": 20, "luck": 177, "control": 0.07, "resilience": 7,
+                 "max_kg": 175, "passive": "None"}
+    assert R.parse_infobox_html(FANDOM_INFOBOX) == {"lure_speed": -10, "luck": 35, "control": 0.05}
+    assert R.parse_infobox_html(TABLE_INFOBOX) == {"lure_speed": 45, "luck": -30, "resilience": -20}
+
+
+def test_fetch_reads_every_rod_page():
+    """List page gives names only; stats come from each rod's own page (wikitext, then HTML)."""
+    from urllib.parse import parse_qs, urlparse
+
+    names_only = ("<table><tr><th>Name</th><th>Price</th><th>Location</th></tr>"
+                  + "".join(f"<tr><td>{n}</td><td>1C$</td><td>Moosewood</td></tr>"
+                            for n in ("Lucky Rod", "Steady Rod", "Rapid Rod", "Fast Rod", "Long Rod"))
+                  + "</table>")
+    seen = []
+
+    def opener(url, timeout):
+        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        assert "fischipedia.org" in url
+        seen.append(q)
+        if q["action"] == "parse" and q["page"] == "Fishing_Rods":
+            return json.dumps({"parse": {"text": names_only}})
+        if q["action"] == "query" and q.get("list") == "categorymembers":
+            return json.dumps({"query": {"categorymembers": [{"title": "Trident Rod"}]}})
+        if q["action"] == "query" and q.get("prop") == "revisions":
+            asked = q["titles"].split("|")
+            pages = [{"title": "Lucky Rod", "revisions": [{"slots": {"main": {"content": LUCKY_WIKITEXT}}}]}]
+            pages += [{"title": t, "revisions": [{"slots": {"main": {"content": "No infobox here."}}}]}
+                      for t in asked if t != "Lucky Rod"]
+            return json.dumps({"query": {"pages": pages}})
+        if q["action"] == "parse":
+            html = {"Steady Rod": FANDOM_INFOBOX, "Rapid Rod": TABLE_INFOBOX}.get(q["page"], "<p>stub</p>")
+            return json.dumps({"parse": {"text": {"*": html}}})
+        raise AssertionError(q)
+
+    steps = []
+    try:
+        data = R.fetch_catalog(opener=opener, progress=lambda d, t, m: steps.append((d, t)),
+                               per_page_delay=0)
+    finally:
+        R.cache_path().unlink(missing_ok=True)
+    rods = {r["name"]: r for r in data["rods"]}
+    assert data["source"] == "Fischipedia" and data["rod_pages_read"] == 3
+    assert set(rods) == {"Lucky Rod", "Steady Rod", "Rapid Rod", "Fast Rod", "Long Rod", "Trident Rod"}
+    assert rods["Lucky Rod"]["luck"] == 177 and rods["Steady Rod"]["luck"] == 35
+    assert rods["Rapid Rod"]["lure_speed"] == 45 and rods["Fast Rod"]["location"] == "Moosewood"
+    batch = [q for q in seen if q.get("prop") == "revisions"]
+    assert len(batch) == 1 and len(batch[0]["titles"].split("|")) == 6  # one request for all pages
+    assert steps[-1] == (6, 6)

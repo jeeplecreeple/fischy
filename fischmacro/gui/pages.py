@@ -259,6 +259,7 @@ class SettingsPage(QWidget):
     changed = Signal()
     calibrate = Signal(list)  # extra CLI args for `calibrate`
     _catalog_done = Signal(str, bool)  # from the download thread
+    _catalog_progress = Signal(int, int, str)
 
     def __init__(self, app):
         super().__init__()
@@ -422,6 +423,7 @@ class SettingsPage(QWidget):
         lay.addWidget(self.key_note)
         lay.addStretch(1)
         self._catalog_done.connect(self._on_catalog_done)
+        self._catalog_progress.connect(self._on_catalog_progress)
         self.refresh()
 
     # -- helpers
@@ -562,6 +564,8 @@ class SettingsPage(QWidget):
         src = self.catalog.get("source", "bundled")
         when = self.catalog.get("fetched", "")
         where = "the list that came with Fischy" if src == "bundled" else f"{src}, {when}"
+        if self.catalog.get("rod_pages_read"):
+            where += f", stats from {self.catalog['rod_pages_read']} rod pages"
         self.catalog_row.sub_label.setText(f"{len(names)} rods from {where}")
         self._show_pick_stats(self.r_pick.currentText())
 
@@ -585,12 +589,17 @@ class SettingsPage(QWidget):
 
         def work():
             try:
-                data = fetch_catalog()
-                self._catalog_done.emit(f"Got {len(data['rods'])} rods from {data['source']}", True)
+                data = fetch_catalog(progress=self._catalog_progress.emit)
+                self._catalog_done.emit(f"Got {len(data['rods'])} rods from {data['source']}, "
+                                        f"stats from {data.get('rod_pages_read', 0)} rod pages", True)
             except Exception as e:
                 self._catalog_done.emit(f"Couldn't reach Fischipedia: {str(e)[:120]}", False)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_catalog_progress(self, done: int, total: int, msg: str):
+        self.catalog_btn.setText(f"{done}/{total}" if total else "Updating…")
+        self.catalog_row.sub_label.setText(msg + (f"  ({done} of {total})" if total else ""))
 
     def _on_catalog_done(self, msg: str, ok: bool):
         self.catalog_btn.setEnabled(True)

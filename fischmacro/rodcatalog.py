@@ -26,6 +26,7 @@ SOURCES = [
     ("Fisch Fandom wiki", "https://fisch.fandom.com/api.php"),
 ]
 PAGES = ["Fishing_Rods", "Rods", "Fishing_Rod"]
+CATEGORIES = ["Category:Rods", "Category:Fishing Rods", "Category:Fishing rods"]
 
 # Table header text -> our field name.
 FIELDS = [
@@ -93,33 +94,117 @@ def bite_timeout_for(rod: dict | None, base: float) -> float:
 
 
 # ----------------------------------------------------------------------- download
-def fetch_catalog(timeout: float = 20.0, opener=None) -> dict:
-    """Download and parse the rods page. Raises RuntimeError with every attempt's error."""
+def _api(opener, api: str, params: dict, timeout: float) -> dict:
+    url = api + "?" + urllib.parse.urlencode({**params, "format": "json"})
+    data = json.loads(opener(url, timeout))
+    if "error" in data:
+        raise RuntimeError(data["error"].get("info", "API error"))
+    return data
+
+
+def _list_page(opener, api, timeout) -> tuple[str, list[dict]]:
+    """Rods (with whatever stats its tables show) from the wiki's rods overview page."""
+    errors = []
+    for page in PAGES:
+        try:
+            data = _api(opener, api, {"action": "parse", "page": page, "prop": "text", "redirects": 1}, timeout)
+            text = data["parse"]["text"]
+            rods = parse_rod_tables(text["*"] if isinstance(text, dict) else text)
+            if len(rods) >= 5:
+                return page, rods
+            errors.append(f"{page}: no rod tables found")
+        except Exception as e:
+            errors.append(f"{page}: {e}")
+    raise RuntimeError("; ".join(errors))
+
+
+def _category_rods(opener, api, timeout) -> list[str]:
+    names = []
+    for cat in CATEGORIES:
+        try:
+            data = _api(opener, api, {"action": "query", "list": "categorymembers", "cmtitle": cat,
+                                      "cmlimit": 500, "cmnamespace": 0}, timeout)
+            names += [m["title"] for m in data.get("query", {}).get("categorymembers", [])]
+        except Exception:
+            continue
+    return names
+
+
+def fetch_catalog(timeout: float = 20.0, opener=None, progress=None, per_page_delay: float = 0.15) -> dict:
+    """Download the rod list, then every rod's own page for its stats.
+
+    progress(done, total, message) is called as it goes. Raises RuntimeError if no wiki works.
+    """
     opener = opener or _http_get
+    say = progress or (lambda *a: None)
     errors = []
     for label, api in SOURCES:
-        for page in PAGES:
-            url = api + "?" + urllib.parse.urlencode(
-                {"action": "parse", "page": page, "prop": "text", "format": "json", "redirects": 1})
-            try:
-                body = opener(url, timeout)
-                data = json.loads(body)
-                if "error" in data:
-                    errors.append(f"{label} {page}: {data['error'].get('info', 'error')}")
-                    continue
-                html = data["parse"]["text"]["*"] if isinstance(data["parse"]["text"], dict) \
-                    else data["parse"]["text"]
-                rods = parse_rod_tables(html)
-            except Exception as e:  # network, JSON, layout
-                errors.append(f"{label} {page}: {e}")
+        try:
+            say(0, 0, f"Reading the rod list from {label}")
+            page, rods = _list_page(opener, api, timeout)
+        except Exception as e:
+            errors.append(f"{label}: {e}")
+            continue
+        by_name = {_norm(r["name"]): r for r in rods}
+        for title in _category_rods(opener, api, timeout):
+            by_name.setdefault(_norm(title), {"name": title})
+        rods = list(by_name.values())
+        pages_read = _fill_from_rod_pages(opener, api, rods, timeout, say, per_page_delay)
+        out = {"source": label, "page": page, "fetched": time.strftime("%Y-%m-%d"),
+               "rod_pages_read": pages_read, "rods": sorted(rods, key=lambda r: r["name"].lower())}
+        save_catalog(out)
+        return out
+    raise RuntimeError("; ".join(errors[-3:]))
+
+
+def _fill_from_rod_pages(opener, api, rods: list[dict], timeout, say, delay) -> int:
+    """Read each rod's own page. Wikitext in batches of 50 first, then the rendered page for any
+    rod whose infobox couldn't be read that way. Returns how many rod pages gave stats."""
+    total = len(rods)
+    by_title = {r["name"]: r for r in rods}
+    got: set[str] = set()
+    titles = list(by_title)
+    for i in range(0, total, 50):
+        batch = titles[i:i + 50]
+        say(i, total, "Reading rod pages")
+        try:
+            data = _api(opener, api, {"action": "query", "prop": "revisions", "rvprop": "content",
+                                      "rvslots": "main", "titles": "|".join(batch), "redirects": 1,
+                                      "formatversion": 2}, timeout)
+        except Exception:
+            continue
+        q = data.get("query", {})
+        back = {}  # page title -> the name we asked for
+        for m in q.get("normalized", []) + q.get("redirects", []):
+            back[m["to"]] = back.get(m["from"], m["from"])
+        for pg in q.get("pages", []):
+            revs = pg.get("revisions") or []
+            if not revs:
                 continue
-            if len(rods) >= 5:
-                out = {"source": label, "page": page, "fetched": time.strftime("%Y-%m-%d"), "rods": rods}
-                save_catalog(out)
-                return out
-            errors.append(f"{label} {page}: no rod tables found")
-        # One working page per site is enough; if the whole site failed, try the next.
-    raise RuntimeError("; ".join(errors[-4:]))
+            rev = revs[0]
+            text = rev.get("slots", {}).get("main", {}).get("content") or rev.get("content") or rev.get("*", "")
+            stats = parse_infobox_wikitext(text)
+            asked = back.get(pg["title"], pg["title"])
+            rod = by_title.get(asked) or by_title.get(pg["title"])
+            if rod is not None and stats:
+                rod.update(stats)
+                got.add(rod["name"])
+        time.sleep(delay)
+    missing = [t for t in titles if t not in got]
+    for n, title in enumerate(missing):
+        say(total - len(missing) + n, total, f"Reading {title}")
+        try:
+            data = _api(opener, api, {"action": "parse", "page": title, "prop": "text", "redirects": 1}, timeout)
+            text = data["parse"]["text"]
+            stats = parse_infobox_html(text["*"] if isinstance(text, dict) else text)
+        except Exception:
+            stats = {}
+        if stats:
+            by_title[title].update(stats)
+            got.add(title)
+        time.sleep(delay)
+    say(total, total, "Done")
+    return len(got)
 
 
 def save_catalog(data: dict, path: Path | None = None):
@@ -237,6 +322,95 @@ def parse_rod_tables(html: str) -> list[dict]:
                     rod[k] = v.strip()
             rods.setdefault(_norm(name), rod).update(rod)
     return list(rods.values())
+
+
+# --------------------------------------------------------------- rod page infoboxes
+def _clean_wikitext(v: str) -> str:
+    v = re.sub(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", "", v, flags=re.S | re.I)
+    v = re.sub(r"<!--.*?-->", "", v, flags=re.S)
+    v = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", v)  # [[link|text]] -> text
+    v = re.sub(r"\{\{[^{}|]*\|([^{}]*)\}\}", r"\1", v)  # {{tpl|x}} -> x
+    v = re.sub(r"\{\{([^{}]*)\}\}", r"\1", v)
+    v = re.sub(r"<[^>]+>", " ", v)
+    v = v.replace("\'\'\'", "").replace("\'\'", "")
+    return " ".join(v.split())
+
+
+def _template_params(text: str) -> dict[str, str]:
+    """Named parameters of the first template that has several of them (the infobox)."""
+    best: dict[str, str] = {}
+    i = 0
+    while True:
+        start = text.find("{{", i)
+        if start < 0:
+            break
+        depth, j, parts, cur = 0, start, [], []
+        while j < len(text):
+            two = text[j:j + 2]
+            if two in ("{{", "[["):
+                depth += 1
+                cur.append(two)
+                j += 2
+                continue
+            if two in ("}}", "]]"):
+                depth -= 1
+                if depth == 0:
+                    break
+                cur.append(two)
+                j += 2
+                continue
+            if text[j] == "|" and depth == 1:
+                parts.append("".join(cur))
+                cur = []
+            else:
+                cur.append(text[j])
+            j += 1
+        parts.append("".join(cur))
+        params = {}
+        for part in parts[1:]:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                params[k.strip().lower()] = v.strip()
+        if len(params) > len(best):
+            best = params
+        i = start + 2
+        if len(best) >= 4:
+            break
+    return best
+
+
+def _stats_from_pairs(pairs) -> dict:
+    out = {}
+    for label, value in pairs:
+        f = _field(label.replace("_", " "))
+        if not f or f == "name" or f in out:
+            continue
+        if f in NUMERIC:
+            n = _num(value)
+            if n is not None:
+                out[f] = n
+        elif value:
+            out[f] = value
+    return out
+
+
+def parse_infobox_wikitext(text: str) -> dict:
+    params = _template_params(text or "")
+    return _stats_from_pairs((k, _clean_wikitext(v)) for k, v in params.items())
+
+
+def parse_infobox_html(html: str) -> dict:
+    """Stats from a rendered rod page: Fandom-style portable infobox, or a label/value table."""
+    pairs = []
+    for m in re.finditer(r'<h3[^>]*pi-data-label[^>]*>(.*?)</h3>\s*<div[^>]*pi-data-value[^>]*>(.*?)</div>',
+                         html, re.S | re.I):
+        pairs.append(tuple(" ".join(re.sub(r"<[^>]+>", " ", g).split()) for g in m.groups()))
+    if not pairs:
+        p = _Tables()
+        p.feed(html)
+        for t in p.tables:
+            pairs += [(r[0], r[1]) for r in t if len(r) == 2]
+    return _stats_from_pairs(pairs)
 
 
 def _norm(s: str) -> str:

@@ -130,7 +130,8 @@ def test_hotkeys_accept_extra_keys():
 def test_rod_list_update_uses_downloaded_list(island, monkeypatch):
     from fischmacro import rodcatalog
 
-    def fake_fetch():
+    def fake_fetch(progress=None):
+        progress and progress(1, 1, "Reading rod pages")
         data = {"source": "Fischipedia", "fetched": "2026-12-08",
                 "rods": [{"name": "Brand New Rod", "luck": 300, "lure_speed": 50}]}
         rodcatalog.save_catalog(data)

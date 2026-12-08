@@ -97,7 +97,7 @@ on_finish_command = "notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'"
 
 Each rod can have its own profile with its hotbar key, its own reel colours and its own tuning. In the app: Settings → Rods → **choose the rod from the list** (type to search), check its hotbar key → **Add**, then **Calibrate** next to it. Pick the rod you're holding on the Play panel.
 
-The rod list comes from the [Fischipedia](https://fischipedia.org) wiki. Fischy ships with the rod names. Press **Update** next to *Rod list* (or run `fisch-macro rods --update`) to download the current list with each rod's stats (lure speed, luck, control, resilience, max kg, passive). If Fischipedia can't be reached, it falls back to the old Fandom wiki. A rod's lure speed sets how long the macro waits for a bite before recasting. From a terminal:
+The rod list comes from the [Fischipedia](https://fischipedia.org) wiki. Fischy ships with the rod names. Press **Update** next to *Rod list* (or run `fisch-macro rods --update`) to download the current list, then **every rod's own page** for its stats (lure speed, luck, control, resilience, max kg, passive, price). Rod pages are read 50 at a time, so it only takes a few requests. Any page whose infobox can't be read that way is opened on its own. If Fischipedia can't be reached, it falls back to the old Fandom wiki. A rod's lure speed sets how long the macro waits for a bite before recasting. From a terminal:
 
 ```bash
 fisch-macro calibrate --rod "Rapid Rod" --key 2   # make a profile and pick its colours
