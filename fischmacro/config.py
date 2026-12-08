@@ -77,6 +77,7 @@ DEFAULTS: dict = {
         "deadzone": 0.15,
         "lookahead": 0.15,
         "invert": False,
+        "catch_min_inside": 0.5,
         "end_after_missing": 0.7,
         "max_duration": 90.0,
         "loop_hz": 120,
@@ -118,9 +119,10 @@ COMMENTS = {
     "reel.deadzone": "Fraction of the bar width the fish may drift from centre before correcting",
     "reel.lookahead": "Seconds of motion prediction (raise if it overshoots late, lower if it jitters)",
     "reel.invert": "Set true if holding the mouse moves your bar LEFT for you",
+    "reel.catch_min_inside": "Without a progress bar: a reel counts as a catch if the fish was inside your bar\n# at least this fraction of the time (0-1). Ignored when [progress] is enabled",
     "reel.end_after_missing": "Minigame counts as over once the bar is gone this many seconds",
     "reel.loop_hz": "Max control loop rate",
-    "progress": "Optional: read the progress bar to tell catches from escapes. Off = every finished reel counts",
+    "progress": "Read the progress bar to tell catches from escapes exactly. `calibrate` sets this up.\n# Off = estimate from how long the fish stayed in your bar (reel.catch_min_inside)",
 }
 
 

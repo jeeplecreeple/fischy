@@ -225,6 +225,18 @@ def test_stop_on_no_bites():
     assert "without a bite" in reason and m.caught == 0
 
 
+def test_escapes_are_not_counted():
+    """A bar that runs away from the fish loses every reel: those must count as escapes."""
+    game = FakeGame(random.Random(5))
+    cfg = _cfg(reel__invert=True, general__max_minutes=0.12, general__target_fish=0)
+    m, reason, _ = _run_macro(cfg, game)
+    wins = sum(1 for r in game.result if r[0])
+    losses = len(game.result) - wins
+    print(f"escapes: caught={m.caught} escaped={m.escaped} real wins={wins} losses={losses}")
+    assert reason == "time limit" and losses >= 1
+    assert m.caught == wins and m.escaped >= losses
+
+
 def test_config_roundtrip(tmp_path=None):
     import copy
     import tempfile
