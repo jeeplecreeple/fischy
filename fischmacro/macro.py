@@ -155,7 +155,7 @@ class Macro:
 
     def reel(self) -> tuple[bool, float]:
         rc = self.cfg["reel"]
-        ctrl = ReelController(rc["deadzone"], rc["lookahead"])
+        ctrl = ReelController(rc["deadzone"], rc["lookahead"], coast=rc["fish_coast"])
         period = 1.0 / max(10, rc["loop_hz"])
         start = last_seen = time.monotonic()
         last_progress = None
@@ -170,7 +170,7 @@ class Macro:
                 now = time.monotonic()
                 if r.present:
                     last_seen = now
-                    hold = ctrl.update(now, r.bar, r.fish)
+                    hold = ctrl.update(now, r.bar, r.fish, r.width)
                     if r.fish is not None:
                         seen += 1
                         inside += r.bar[0] <= r.fish <= r.bar[1]

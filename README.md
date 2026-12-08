@@ -122,7 +122,7 @@ On multi-monitor Wayland setups, `click` shake mode can put clicks in the wrong 
 | Bar chases the fish but overshoots | Raise `reel.lookahead` (0.2) or `reel.deadzone` (0.2). |
 | Bar jitters / reacts late | Lower `reel.lookahead` (0.08). |
 | Bar runs away from the fish | `reel.invert = true` |
-| Fish shows as `?` in `test-reel` | Run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
+| Fish shows as `?` in `test-reel` | Short gaps are fine: the macro keeps predicting the fish for `reel.fish_coast` seconds. If it is `?` most of the time, run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
 | Roblox ignores input on Wayland | Needs uinput: `./install.sh --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
 | `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then re-run `./install.sh`. |
 

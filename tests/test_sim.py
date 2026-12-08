@@ -168,18 +168,24 @@ def test_shake_detection():
     assert found and abs(found[0][0] - 600) < 3 and abs(found[0][1] - 250) < 3
 
 
-def test_controller_tracks_fish():
-    """Pure physics sim, no screen: the fish should be inside the bar most of the time."""
-    rng = random.Random(1)
+def _controller_sim(seed=1, drop_p=0.0, burst=0, n=6000):
+    """Pure physics sim, no screen. Returns the fraction of time the fish was inside the bar.
+
+    With drop_p > 0, the fish marker goes missing for `burst` frames at a time.
+    """
+    rng = random.Random(seed)
     ctrl = ReelController(0.15, 0.15)
     bar_x, bar_v, bw, tw = 300.0, 0.0, 180, 773
     fish, target = 400.0, 400.0
-    inside = 0
-    n = 6000
+    inside = hidden = 0
     dt = 1 / 100
     for i in range(n):
         t = i * dt
-        hold = ctrl.update(t, (bar_x, bar_x + bw), fish)
+        if hidden <= 0 and rng.random() < drop_p:
+            hidden = burst
+        seen = None if hidden > 0 else fish
+        hidden -= 1
+        hold = ctrl.update(t, (bar_x, bar_x + bw), seen, tw)
         bar_v = max(-700, min(700, bar_v + (1400 if hold else -1400) * dt))
         bar_x = min(max(bar_x + bar_v * dt, 0), tw - bw)
         if bar_x in (0, tw - bw):
@@ -188,9 +194,20 @@ def test_controller_tracks_fish():
             target = rng.uniform(10, tw - 10)
         fish += max(-2.6, min(2.6, target - fish))
         inside += bar_x <= fish <= bar_x + bw
-    ratio = inside / n
+    return inside / n
+
+
+def test_controller_tracks_fish():
+    ratio = _controller_sim()
     print(f"controller: fish inside bar {ratio:.1%}")
     assert ratio > 0.9
+
+
+def test_controller_keeps_tracking_when_fish_drops_out():
+    """The fish marker vanishes for 0.4 s at a time. Holding its last position scored ~59%."""
+    ratio = sum(_controller_sim(seed, drop_p=0.03, burst=40) for seed in range(3)) / 3
+    print(f"controller with dropouts: fish inside bar {ratio:.1%}")
+    assert ratio > 0.8
 
 
 def _run_macro(cfg, game):
