@@ -367,6 +367,15 @@ def cmd_rods(args) -> int:
 
     cfg, path = load(args.config)
     tuning = load_tuning()
+    if args.update:
+        from .rodcatalog import fetch_catalog
+
+        try:
+            data = fetch_catalog()
+        except RuntimeError as e:
+            return _die(f"couldn't download the rod list: {e}")
+        print(f"Got {len(data['rods'])} rods from {data['source']} ({data['page']}).")
+        return 0
     if args.reset_tuning is not None:
         name = args.reset_tuning
         if name:
@@ -530,6 +539,7 @@ def main(argv=None) -> int:
     t.set_defaults(fn=cmd_test_ocr)
 
     t = sub.add_parser("rods", parents=[common], help="list rod profiles and what auto-tune learned")
+    t.add_argument("--update", action="store_true", help="download the rod list from Fischipedia")
     t.add_argument("--reset-tuning", nargs="?", const="", metavar="ROD",
                    help="forget learned tuning for ROD (or all rods)")
     t.set_defaults(fn=cmd_rods)

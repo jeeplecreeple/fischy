@@ -1,0 +1,446 @@
+{
+ "source": "bundled",
+ "fetched": "2026-12-08",
+ "note": "Names from the Fisch wiki's Fishing Rods page. Stats fill in when you update from Fischipedia.",
+ "rods": [
+  {
+   "name": "Flimsy Rod",
+   "price": "0C$",
+   "lure_speed": 0,
+   "luck": 0,
+   "control": 0,
+   "resilience": 0,
+   "max_kg": 10.4,
+   "passive": "None"
+  },
+  {
+   "name": "Training Rod",
+   "price": "300C$",
+   "lure_speed": 10,
+   "luck": -70,
+   "control": 0.2,
+   "resilience": 20,
+   "max_kg": 9,
+   "passive": "None"
+  },
+  {
+   "name": "Plastic Rod",
+   "price": "750C$",
+   "lure_speed": 10,
+   "luck": 15,
+   "control": 0,
+   "resilience": 10,
+   "max_kg": 100,
+   "passive": "None"
+  },
+  {
+   "name": "Carbon Rod",
+   "price": "2,000C$",
+   "lure_speed": -10,
+   "luck": 25,
+   "control": 0.05,
+   "resilience": 10,
+   "max_kg": 600,
+   "passive": "None"
+  },
+  {
+   "name": "Long Rod",
+   "price": "3,000C$",
+   "lure_speed": 20,
+   "luck": 80,
+   "control": -0.1,
+   "resilience": 20,
+   "max_kg": 250,
+   "passive": "Increase rope length"
+  },
+  {
+   "name": "Fast Rod",
+   "price": "4,000C$",
+   "lure_speed": 70,
+   "luck": 10,
+   "control": 0.05,
+   "resilience": -5,
+   "max_kg": 175,
+   "passive": "None"
+  },
+  {
+   "name": "Lucky Rod",
+   "price": "4,500C$",
+   "lure_speed": 20,
+   "luck": 177,
+   "control": 0.07,
+   "resilience": 7,
+   "max_kg": 175,
+   "passive": "None"
+  },
+  {
+   "name": "Fischer's Rod"
+  },
+  {
+   "name": "Stone Rod"
+  },
+  {
+   "name": "Phoenix Rod"
+  },
+  {
+   "name": "Steady Rod"
+  },
+  {
+   "name": "Fortune Rod"
+  },
+  {
+   "name": "Rapid Rod"
+  },
+  {
+   "name": "Magnet Rod"
+  },
+  {
+   "name": "Wildflower Rod"
+  },
+  {
+   "name": "Nocturnal Rod"
+  },
+  {
+   "name": "Aurora Rod"
+  },
+  {
+   "name": "Precision Rod"
+  },
+  {
+   "name": "Wisdom Rod"
+  },
+  {
+   "name": "Resourceful Rod"
+  },
+  {
+   "name": "Voyager Rod"
+  },
+  {
+   "name": "Riptide Rod"
+  },
+  {
+   "name": "Seasons Rod"
+  },
+  {
+   "name": "The Lost Rod"
+  },
+  {
+   "name": "Spiritbinder"
+  },
+  {
+   "name": "Celestial Rod"
+  },
+  {
+   "name": "Rod Of The Eternal King"
+  },
+  {
+   "name": "Rod Of The Forgotten Fang"
+  },
+  {
+   "name": "Necrotic Rod"
+  },
+  {
+   "name": "Evil Pitchfork"
+  },
+  {
+   "name": "Elder Mossripper"
+  },
+  {
+   "name": "Toxic Spire Rod"
+  },
+  {
+   "name": "Vineweaver Rod"
+  },
+  {
+   "name": "Arctic Rod"
+  },
+  {
+   "name": "Ice Warpers Rod"
+  },
+  {
+   "name": "Avalanche Rod"
+  },
+  {
+   "name": "Crystalized Rod"
+  },
+  {
+   "name": "Summit Rod"
+  },
+  {
+   "name": "Scurvy Rod"
+  },
+  {
+   "name": "Tempest Rod"
+  },
+  {
+   "name": "Abyssal Specter Rod"
+  },
+  {
+   "name": "Poseidon Rod"
+  },
+  {
+   "name": "Zeus Rod"
+  },
+  {
+   "name": "Kraken Rod"
+  },
+  {
+   "name": "Depthseeker Rod"
+  },
+  {
+   "name": "Champions Rod"
+  },
+  {
+   "name": "Reinforced Rod"
+  },
+  {
+   "name": "The Boom Ball"
+  },
+  {
+   "name": "Midas Rod"
+  },
+  {
+   "name": "Mythical Rod"
+  },
+  {
+   "name": "Kings Rod"
+  },
+  {
+   "name": "Brick Rod"
+  },
+  {
+   "name": "Friendly Rod"
+  },
+  {
+   "name": "Carrot Rod"
+  },
+  {
+   "name": "Spooky Rod"
+  },
+  {
+   "name": "Trident Rod"
+  },
+  {
+   "name": "Volcanic Rod"
+  },
+  {
+   "name": "Rainbow Cluster Rod"
+  },
+  {
+   "name": "Great Dreamer Rod"
+  },
+  {
+   "name": "Sunken Rod"
+  },
+  {
+   "name": "Auric Rod"
+  },
+  {
+   "name": "Rod Of The Depths"
+  },
+  {
+   "name": "Onirifalx"
+  },
+  {
+   "name": "Rod Of The Exalted One"
+  },
+  {
+   "name": "Destiny Rod"
+  },
+  {
+   "name": "Scarlet Spincaster Rod"
+  },
+  {
+   "name": "Wicked Fang Rod"
+  },
+  {
+   "name": "Ruinous Oath"
+  },
+  {
+   "name": "Challenger's Rod"
+  },
+  {
+   "name": "Great Rod of Oscar"
+  },
+  {
+   "name": "Luminescent Oath"
+  },
+  {
+   "name": "Cerulean Fang Rod"
+  },
+  {
+   "name": "Heaven's Rod"
+  },
+  {
+   "name": "Duskwire"
+  },
+  {
+   "name": "Ethereal Prism Rod"
+  },
+  {
+   "name": "Fabulous Rod"
+  },
+  {
+   "name": "Rod Of The Zenith"
+  },
+  {
+   "name": "No-Life Rod"
+  },
+  {
+   "name": "Seraphic Rod"
+  },
+  {
+   "name": "Wind Elemental"
+  },
+  {
+   "name": "Tryhard Rod"
+  },
+  {
+   "name": "Cinder Block Rod"
+  },
+  {
+   "name": "Random Rod"
+  },
+  {
+   "name": "Rose Rend"
+  },
+  {
+   "name": "Scarlet Ravager"
+  },
+  {
+   "name": "Magma Rod"
+  },
+  {
+   "name": "Fungal Rod"
+  },
+  {
+   "name": "Eidolon Rod"
+  },
+  {
+   "name": "Dreambreaker"
+  },
+  {
+   "name": "Bat Whisperer Rod"
+  },
+  {
+   "name": "Dusekkar Rod"
+  },
+  {
+   "name": "Jack-o-Blazer"
+  },
+  {
+   "name": "Vinefang Rod"
+  },
+  {
+   "name": "Haunted Rod"
+  },
+  {
+   "name": "Relic Rod"
+  },
+  {
+   "name": "Antler Rod"
+  },
+  {
+   "name": "North-Star Rod"
+  },
+  {
+   "name": "Candy Cane Rod"
+  },
+  {
+   "name": "Krampus's Rod"
+  },
+  {
+   "name": "Frost Warden Rod"
+  },
+  {
+   "name": "Fischmas Rod"
+  },
+  {
+   "name": "Frostfire Rod"
+  },
+  {
+   "name": "Firework Rod"
+  },
+  {
+   "name": "Shamrock Rod"
+  },
+  {
+   "name": "Egg Rod"
+  },
+  {
+   "name": "Brick Built Rod"
+  },
+  {
+   "name": "Superstar Rod"
+  },
+  {
+   "name": "Mission Specialist's Rod"
+  },
+  {
+   "name": "Paleontologist's Rod"
+  },
+  {
+   "name": "Fixer's Rod"
+  },
+  {
+   "name": "Smurf Rod"
+  },
+  {
+   "name": "Popsicle Rod"
+  },
+  {
+   "name": "Tidal Wave Rod"
+  },
+  {
+   "name": "Paper Fan Rod"
+  },
+  {
+   "name": "Rod of the Cosmos"
+  },
+  {
+   "name": "Sovereign Doombringer"
+  },
+  {
+   "name": "Clickbait Caster"
+  },
+  {
+   "name": "View Smasher"
+  },
+  {
+   "name": "Fish Photographer"
+  },
+  {
+   "name": "Paintbrush"
+  },
+  {
+   "name": "nilCaster"
+  },
+  {
+   "name": "Pen Rod"
+  },
+  {
+   "name": "Frostbane Rod"
+  },
+  {
+   "name": "Sanguine Spire"
+  },
+  {
+   "name": "Katana Rod"
+  },
+  {
+   "name": "Sword of Darkness"
+  },
+  {
+   "name": "Original No-Life Rod"
+  },
+  {
+   "name": "Electric Guitar"
+  },
+  {
+   "name": "Upside-Down Rod"
+  },
+  {
+   "name": "Bone Blade"
+  }
+ ]
+}

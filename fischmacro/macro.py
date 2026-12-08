@@ -66,6 +66,12 @@ class Macro:
     # -- rods ------------------------------------------------------------
     def _load_rod(self):
         self.rc = reel_settings(self.cfg, self.rod, self.tuning)
+        base = float(self.cfg["cast"]["bite_timeout"])
+        self.bite_timeout = base
+        if self.rod:
+            from .rodcatalog import bite_timeout_for, find, load_catalog
+
+            self.bite_timeout = bite_timeout_for(find(load_catalog(), self.rod["name"]), base)
         self.tuner = None
         if self.cfg["rods"]["autotune"]:
             self.tuner = AutoTuner(self.rc, self.tuning.get(rod_key(self.rod)),
@@ -184,7 +190,7 @@ class Macro:
     def wait_for_bite(self) -> bool:
         sc = self.cfg["shake"]
         mode = sc["mode"]
-        deadline = time.monotonic() + self.cfg["cast"]["bite_timeout"]
+        deadline = time.monotonic() + self.bite_timeout
         hits = 0
         last_press = 0.0
         last_click = None  # (x, y, t)
@@ -321,7 +327,7 @@ class Macro:
             if not self.wait_for_bite():
                 self.no_bite += 1
                 self.fail_streak += 1
-                self.log(f"No bite within {self.cfg['cast']['bite_timeout']:.0f}s, recasting")
+                self.log(f"No bite within {self.bite_timeout:.0f}s, recasting")
                 return
         self.fail_streak = 0
         ok, dur = self.reel()

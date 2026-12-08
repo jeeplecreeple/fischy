@@ -449,7 +449,8 @@ class Stepper(QWidget):
 
     valueChanged = Signal(int)
 
-    def __init__(self, value=0, minimum=0, maximum=9999, step=1, suffix="", zero_text=None, parent=None):
+    def __init__(self, value=0, minimum=0, maximum=9999, step=1, suffix="", zero_text=None, parent=None,
+                 label_width=78):
         super().__init__(parent)
         self.v, self.lo, self.hi, self.step = value, minimum, maximum, step
         self.suffix, self.zero_text = suffix, zero_text
@@ -462,7 +463,7 @@ class Stepper(QWidget):
             b.setFixedWidth(34)
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignCenter)
-        self.label.setMinimumWidth(78)
+        self.label.setMinimumWidth(label_width)
         self.label.setFont(font(13, QFont.DemiBold))
         lay.addWidget(self.minus)
         lay.addWidget(self.label)

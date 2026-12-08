@@ -74,6 +74,8 @@ QComboBox {{
 QComboBox:hover {{ background: {FILL_HOVER}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: none; border: none; }}
+QComboBox:editable {{ padding-left: 4px; }}
+QComboBox QLineEdit {{ background: transparent; border: none; padding: 0 4px; }}
 QComboBox QAbstractItemView {{
     background: rgb(44,44,48); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;
     padding: 4px; selection-background-color: {BLUE};
