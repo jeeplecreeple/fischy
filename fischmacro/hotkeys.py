@@ -18,12 +18,19 @@ class Hotkeys:
         self.extra = {key_code(k): cb for k, cb in (extra or {}).items()}
         self._running = False
         self._thread = None
+        self._threads = []
+        self._last = {}
         self.backend = None
 
     def _codes(self) -> set[int]:
         return {self.pause_code, self.stop_code, *self.extra}
 
     def _fire(self, code):
+        # Several backends can see the same press: act on it once.
+        now = time.monotonic()
+        if now - self._last.get(code, 0.0) < 0.3:
+            return
+        self._last[code] = now
         if code in self.extra:
             self.extra[code]()
         elif code == self.pause_code:
@@ -32,35 +39,58 @@ class Hotkeys:
             self.on_stop()
 
     # evdev ---------------------------------------------------------------
+    def _open_keyboards(self, evdev, ecodes, skip: set) -> tuple[list, bool]:
+        """Open input devices that have our keys. Returns (devices, could_open_any)."""
+        found, any_ok = [], False
+        for path in evdev.list_devices():
+            if path in skip:
+                continue
+            try:
+                d = evdev.InputDevice(path)
+            except OSError:
+                continue
+            any_ok = True
+            keys = d.capabilities().get(ecodes.EV_KEY, [])
+            if d.name.startswith("fisch-macro") or not (self._codes() & set(keys)):
+                d.close()
+                continue
+            found.append(d)
+        return found, any_ok
+
     def _start_evdev(self) -> bool:
         try:
             import evdev
             from evdev import ecodes
         except ImportError:
             return False
-        devices = []
-        for path in evdev.list_devices():
-            try:
-                d = evdev.InputDevice(path)
-            except OSError:
-                continue
-            keys = d.capabilities().get(ecodes.EV_KEY, [])
-            if d.name.startswith("fisch-macro") or not (self._codes() & set(keys)):
-                d.close()
-                continue
-            devices.append(d)
-        if not devices:
-            return False
+        devices, any_ok = self._open_keyboards(evdev, ecodes, set())
+        if not any_ok:
+            return False  # no permission to read /dev/input (not in the 'input' group yet)
 
         def loop():
             import select
 
             devs = list(devices)
-            while self._running and devs:
+            next_scan = time.monotonic() + 2
+            while self._running:
+                # Keyboards that reconnect (wireless, Bluetooth, after sleep) come back as new
+                # devices: look for them every couple of seconds instead of only at start.
+                if time.monotonic() >= next_scan:
+                    next_scan = time.monotonic() + 2
+                    new, _ = self._open_keyboards(evdev, ecodes, {d.path for d in devs})
+                    devs.extend(new)
+                if not devs:
+                    time.sleep(0.3)
+                    continue
                 try:
                     r, _, _ = select.select(devs, [], [], 0.3)
                 except (OSError, ValueError):
-                    break
+                    for d in list(devs):
+                        try:
+                            d.fd  # noqa: B018
+                        except Exception:
+                            devs.remove(d)
+                    continue
                 for d in r:
                     try:
                         for ev in d.read():
@@ -68,13 +98,17 @@ class Hotkeys:
                                 self._fire(ev.code)
                     except OSError:
                         devs.remove(d)
+                        try:
+                            d.close()
+                        except Exception:
+                            pass
             for d in devs:
                 d.close()
 
         self._running = True
         self._thread = threading.Thread(target=loop, daemon=True)
         self._thread.start()
-        self.backend = f"evdev ({len(devices)} keyboard device(s))"
+        self.backend = f"evdev ({len(devices)} keyboard device(s), watching for more)"
         return True
 
     # X11 -----------------------------------------------------------------
@@ -116,7 +150,22 @@ class Hotkeys:
         return True
 
     def start(self) -> bool:
-        return self._start_evdev() or self._start_x11()
+        """Start every backend that works. evdev sees keys whatever window has focus; the X11 grab
+        only while an X11/XWayland window has focus, so it is a fallback."""
+        names = []
+        if self._start_evdev():
+            names.append(self.backend)
+            self._threads.append(self._thread)
+        if self._start_x11():
+            names.append(self.backend)
+            self._threads.append(self._thread)
+        self.backend = " + ".join(names) or None
+        return bool(names)
+
+    @property
+    def everywhere(self) -> bool:
+        """True if the keys work whichever window has focus (evdev)."""
+        return bool(self.backend and "evdev" in self.backend)
 
     def stop(self):
         self._running = False
