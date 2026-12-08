@@ -105,6 +105,111 @@ class Quest:
         return ", ".join(f"{t.describe()} {t.caught}/{t.count}" for t in self.targets)
 
 
+def split_catches(text: str) -> list[str]:
+    """One entry per "You just caught a ..." in the text (a passive can add a second catch line).
+    Text without any "caught" is returned as one entry, as before."""
+    words = re.findall(r"\S+", text)
+    def clean(w):
+        return re.sub(r"[^a-z]", "", w.lower())
+
+    # A new catch starts after "caught", or after "Extra!" (a rod passive's bonus fish), unless
+    # that "Extra!" is just before a "caught" of its own.
+    marks = []
+    for i, w in enumerate(words):
+        c = clean(w)
+        if _similar(c, "caught") >= 0.75:
+            if marks and marks[-1] >= i - 4 and clean(words[marks[-1]]) .startswith("extr"):
+                marks.pop()
+            marks.append(i)
+        elif c in ("extra", "extr", "xtra") or (len(c) == 5 and _similar(c, "extra") >= 0.8):
+            marks.append(i)
+    if not marks:
+        return [text] if text.strip() else []
+    out = []
+    for n, i in enumerate(marks):
+        end = marks[n + 1] if n + 1 < len(marks) else len(words)
+        seg = words[i + 1:end]
+        # Drop the "You just" of the next line, which sits at the end of this segment.
+        while seg and (_similar(clean(seg[-1]), "just") >= 0.75 or clean(seg[-1]) in ("you", "yau", "vou")):
+            seg = seg[:-1]
+        if seg and clean(seg[0]) in ("you", "just"):  # "Extra! You just ..." without "caught" read
+            seg = [w for w in seg if clean(w) not in ("you", "just")]
+        # Stop after the weight ("at 7kg!"): what follows is other UI or noise from the scene.
+        kg = next((j for j, w in enumerate(seg) if "kg" in w.lower()), None)
+        seg = seg[:kg + 1] if kg is not None else seg[:8]
+        if seg:
+            out.append(" ".join(seg))
+    return out
+
+
+def new_catches(before: list[str], now: list[str]) -> list[str]:
+    """Catch lines in `now` that weren't in `before` (same line read twice counts once; two
+    identical lines count twice)."""
+    left = list(before)
+    fresh = []
+    for line in now:
+        match = next((b for b in left if _similar(b.lower(), line.lower()) >= 0.85), None)
+        if match is not None:
+            left.remove(match)
+        else:
+            fresh.append(line)
+    return fresh
+
+
+def locate_catch_line(img: np.ndarray, timeout: float = 20.0) -> tuple[int, int, int, int] | None:
+    """Find the "You just caught a ..." line in a screenshot with Tesseract. Returns a region
+    (x, y, w, h) in image pixels around it: wide, since the line is centred and grows with
+    mutations, and tall enough for a second catch line above or below it."""
+    import cv2
+
+    if img is None or img.size == 0:
+        return None
+    H, W = img.shape[:2]
+    scale = min(1.5, 2400 / max(W, 1))
+    big = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    # The popup text is white with a dark outline over the game: keeping only near-white pixels
+    # removes most of the scene. Plain greyscale is the fallback.
+    attempts = [255 - (big.min(axis=2) >= t).astype(np.uint8) * 255 for t in (200, 170)]
+    attempts.append(cv2.cvtColor(big, cv2.COLOR_BGR2GRAY))
+    for prepared in attempts:
+        found = _find_caught_line(prepared, timeout)
+        if found:
+            break
+    else:
+        return None
+    x0, x1, y, h = (v / scale for v in found)
+    cx = (x0 + x1) / 2
+    # Wide: the line is centred and grows with mutations, long names and an "Extra!" prefix.
+    half = max((x1 - x0) * 1.2, W * 0.35)
+    rx0, rx1 = max(0, int(cx - half)), min(W, int(cx + half))
+    ry0, ry1 = max(0, int(y - 2.2 * h)), min(H, int(y + h + 2.2 * h))
+    return rx0, ry0, rx1 - rx0, ry1 - ry0
+
+
+def _find_caught_line(prepared: np.ndarray, timeout: float):
+    import cv2
+
+    ok, png = cv2.imencode(".png", prepared)
+    if not ok:
+        return None
+    r = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"], input=png.tobytes(),
+                       capture_output=True, timeout=timeout)
+    rows = [l.split("\t") for l in r.stdout.decode("utf-8", "replace").splitlines()[1:]]
+    words = [(c[11], *(int(v) for v in c[6:10])) for c in rows if len(c) >= 12 and c[11].strip()]
+    best = None
+    for text, x, y, w, h in words:
+        if _similar(re.sub(r"[^a-z]", "", text.lower()), "caught") < 0.75:
+            continue
+        # The line: words at about the same height as "caught".
+        cy = y + h / 2
+        line = [(x2, y2, w2, h2) for _t, x2, y2, w2, h2 in words if abs((y2 + h2 / 2) - cy) < h * 0.6]
+        x0 = min(v[0] for v in line)
+        x1 = max(v[0] + v[2] for v in line)
+        if best is None or (x1 - x0) > best[1] - best[0]:
+            best = (x0, x1, y, h)
+    return best
+
+
 # ----------------------------------------------------------------------------- OCR
 def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
@@ -123,14 +228,37 @@ def prepare_for_ocr(img: np.ndarray) -> np.ndarray:
     return bw
 
 
-def ocr_text(img: np.ndarray, timeout: float = 5.0) -> str:
+def bright_text_mask(img: np.ndarray) -> np.ndarray:
+    """Black-on-white image of only the bright pixels: popup text (white or coloured, with a dark
+    outline) survives, most of the game scene behind it doesn't."""
     import cv2
 
-    if img is None or img.size == 0:
-        return ""
-    ok, png = cv2.imencode(".png", prepare_for_ocr(img))
+    big = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    mask = (big.max(axis=2) >= 190) & (big.min(axis=2) >= 120)
+    return np.where(mask, 0, 255).astype(np.uint8)
+
+
+def _tesseract(prepared: np.ndarray, timeout: float) -> str:
+    import cv2
+
+    ok, png = cv2.imencode(".png", prepared)
     if not ok:
         return ""
-    r = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6"], input=png.tobytes(),
-                       capture_output=True, timeout=timeout)
+    try:
+        r = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6"], input=png.tobytes(),
+                           capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ""
     return " ".join(r.stdout.decode("utf-8", "replace").split())
+
+
+def ocr_text(img: np.ndarray, timeout: float = 5.0) -> str:
+    """Text of the catch popup region. Tries the bright-text mask first (works over a busy game
+    scene and in a tall region), then the plain threshold."""
+    if img is None or img.size == 0:
+        return ""
+    first = _tesseract(bright_text_mask(img), timeout)
+    if any(_similar(w, "caught") >= 0.75 for w in _words(first)):
+        return first
+    second = _tesseract(prepare_for_ocr(img), timeout)
+    return second if len(_words(second)) > len(_words(first)) and not first.strip() else (first or second)

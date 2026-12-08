@@ -342,7 +342,7 @@ def test_quest_stops_the_run():
     game = FakeGame(random.Random(8))
     popups = iter(["Mossy Bass", "Albino Pike", "Pike", "Shiny Albino Pike"] + ["Trout"] * 20)
     cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
-               quest__read_delay=0.01, quest__read_tries=1)
+               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=0)
     cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
     assert not C.validate(cfg)
     log_lines = []
@@ -470,3 +470,32 @@ def test_auto_calibration_finds_bar_and_fish():
     blank = np.zeros((30, 773, 3), np.uint8)
     blank[:] = BG
     assert auto_detect_reel(blank, base) is None
+
+
+def test_split_catch_lines():
+    from fischmacro.quest import new_catches, split_catches
+
+    assert split_catches("You just caught a Frilled Shark at 7kg! (1/8) Extra! You just caught a Pike at 2kg!") == [
+        "a Frilled Shark at 7kg!", "a Pike at 2kg!"]
+    assert split_catches("noise You just caught a Shiny Pike at 2kg! (1/3) SS ee") == ["a Shiny Pike at 2kg!"]
+    assert split_catches("Frilled Shark") == ["Frilled Shark"]
+    assert new_catches(["a Pike at 2kg!"], ["a Pike at 2kg!", "a Pike at 3kg!"]) == ["a Pike at 3kg!"]
+    assert new_catches(["a Pike at 2kg!"], ["a Pike at 2kg!"]) == []
+
+
+def test_passive_extra_fish_counts_for_the_quest():
+    game = FakeGame(random.Random(9))
+    first = "You just caught a Albino Pike at 2kg! (1/8)"
+    both = first + " Extra! You just caught a Albino Pike at 4kg!"
+    reads = iter([first, first, both, both] + ["You just caught a Trout at 1kg!"] * 50)
+    cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
+               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=2)
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
+    log_lines = []
+    import tempfile
+
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append,
+              tuning_path=Path(tempfile.mkdtemp()) / "t.toml", ocr=lambda img: next(reads))
+    reason = m.run()
+    assert reason.startswith("quest complete") and m.caught == 2, (reason, m.caught)
+    assert any("Another catch line" in s for s in log_lines)

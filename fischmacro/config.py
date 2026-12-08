@@ -103,6 +103,7 @@ DEFAULTS: dict = {
         "stop_when": "all",
         "read_delay": 0.5,
         "read_tries": 3,
+        "watch_seconds": 2.5,
     },
     "quest_fish": [],
     "progress": {
@@ -161,6 +162,7 @@ COMMENTS = {
     "quest.region": "[x, y, w, h] of the catch popup text (the fish name and its mutations)",
     "quest.stop_when": "all = stop when every [[quest_fish]] is done, any = when the first one is",
     "quest.read_delay": "Seconds after the reel ends before reading the popup",
+    "quest.watch_seconds": "Keep reading the popup this long after a catch, for extra fish from rod passives",
     "quest.read_tries": "Read the popup up to this many times (0.3 s apart) until a fish name shows",
     "quest_fish": "One block per fish you want. Words are matched loosely to allow OCR mistakes.\n# The name matches anywhere in the popup, so \"Pike\" also matches \"Northern Pike\": use the full name.\n#   [[quest_fish]]\n#   name = \"Pike\"\n#   mutations = [\"Albino\"]        # all must be on the fish, [] = any\n#   sub_mutations = [\"Shiny\"]     # Big / Giant / Shiny / Sparkling, [] = any\n#   count = 2",
     "progress": "Read the progress bar to tell catches from escapes exactly. `calibrate` sets this up.\n# Off = estimate from how long the fish stayed in your bar (reel.catch_min_inside)",

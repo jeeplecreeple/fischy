@@ -274,8 +274,29 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
         if k in (ord("r"), ord("R")) and not image_path:
             continue
         break
-    region = _select("Box the WHOLE 'You just caught a ...' line, end to end, with extra room on both sides "
-                     "(it is centred and grows with mutations). Not just the fish name. Keep it one line tall",
+    from .quest import locate_catch_line
+
+    region = None
+    if tesseract_available():
+        print("\n   Looking for the 'You just caught a ...' line...")
+        found = locate_catch_line(shot)
+        if found:
+            x, y, w, h = found
+            vis = shot.copy()
+            cv2.rectangle(vis, (x, y), (x + w, y + h), (0, 255, 0), 3)
+            vdisp, _ = _fit(vis)
+            print(">> Found it (green box). ENTER/SPACE = use it, M = draw the box by hand")
+            win = _title("Found the catch line (green box). ENTER = use it, M = draw it by hand")
+            cv2.imshow(win, vdisp)
+            k = cv2.waitKey(0) & 0xFF
+            cv2.destroyWindow(win)
+            cv2.waitKey(1)
+            if k in (13, 10, 32):
+                region = [x + offset[0], y + offset[1], w, h]
+        else:
+            print("   Couldn't find it by itself, so draw the box by hand.")
+    region = region or _select("Box the WHOLE 'You just caught a ...' line, end to end, with extra room on both sides "
+                     "(it is centred and grows with mutations, long names and 'Extra!'). Not just the fish name",
                      disp, scale, offset)
     cv2.destroyAllWindows()
     if not region:

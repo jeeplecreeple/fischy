@@ -419,21 +419,50 @@ class Macro:
         return text
 
     def _check_quest(self, ok: bool):
+        from .quest import new_catches, split_catches
+
         text = self._read_popup()
         if not text:
             if ok:
                 self.log("Catch popup: no text read (check quest.region with `fisch-macro test-ocr`)")
             return
-        hits = self.quest.record(text)
-        self.log(f"Catch popup: {text!r}")
-        if hits and not ok:
-            # The popup names our fish, so it was a catch after all.
-            self.escaped -= 1
-            self.caught += 1
-            self.rod_caught += 1
-            self.log("The popup shows a catch, counting it")
-        for t in hits:
-            self.log(f"Quest: {t.describe()} {t.caught}/{t.count}{'  DONE' if t.done else ''}")
+        seen = split_catches(text)
+        self._record_catches(seen[:1], ok)
+        if len(seen) > 1:
+            self.log("More than one catch line (rod passive?)")
+            self._record_catches(seen[1:], True, extra=True)
+        # Keep watching a moment: a rod passive (e.g. Polaris Serenade) can catch a second fish,
+        # whose line shows up next to or after the first. Each new line is counted once.
+        end = time.monotonic() + float(self.cfg["quest"].get("watch_seconds", 2.5))
+        while time.monotonic() < end and not self.quest.complete:
+            self._sleep(0.4)
+            try:
+                now = split_catches(self.ocr(self.cap.grab(self.quest_region)))
+            except Exception:
+                break
+            fresh = new_catches(seen, now)
+            if fresh:
+                self.log("Another catch line appeared (rod passive?)")
+                self._record_catches(fresh, True, extra=True)
+            if now:
+                seen = now
+
+    def _record_catches(self, lines: list[str], ok: bool, extra: bool = False):
+        for line in lines:
+            hits = self.quest.record(line)
+            self.log(f"Catch popup: {line!r}")
+            if extra:
+                self.caught += 1
+                self.rod_caught += 1
+            elif hits and not ok:
+                # The popup names our fish, so it was a catch after all.
+                self.escaped -= 1
+                self.caught += 1
+                self.rod_caught += 1
+                ok = True
+                self.log("The popup shows a catch, counting it")
+            for t in hits:
+                self.log(f"Quest: {t.describe()} {t.caught}/{t.count}{'  DONE' if t.done else ''}")
 
     def finish(self, reason: str):
         mins = self.elapsed() / 60
