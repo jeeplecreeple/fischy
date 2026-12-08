@@ -72,10 +72,9 @@ def _pick_color(title: str, crop):
     return color
 
 
-def _preview(cfg, crop):
+def _preview(rc, crop):
     import cv2
 
-    rc = cfg["reel"]
     reading = read_reel(crop, rc)
     vis = crop.copy()
     if reading.bar:
@@ -95,8 +94,17 @@ def _preview(cfg, crop):
     return reading
 
 
-def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5):
+def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5,
+              rod_name: str | None = None):
     import cv2
+
+    from .rods import find_rod, reel_settings
+
+    rod = find_rod(cfg, rod_name) if rod_name else None
+    # Colours go to the rod's profile when calibrating a rod, else to [reel].
+    colours = rod if rod is not None else cfg["reel"]
+    if rod is not None:
+        print(f"Calibrating rod {rod['name']!r}: equip it and start fishing with it.")
 
     mon = capture.monitor
     offset = (mon[0], mon[1])
@@ -135,11 +143,11 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     if crop.size:
         c = _pick_color("2/5  Click on YOUR BAR (the light box you control)", crop)
         if c:
-            cfg["reel"]["bar_color"] = c
+            colours["bar_color"] = c
         c = _pick_color("3/5  Click on the FISH marker (thin dark line/icon)", crop)
         if c:
-            cfg["reel"]["fish_color"] = c
-        _preview(cfg, crop)
+            colours["fish_color"] = c
+        _preview(reel_settings(cfg, rod), crop)
 
     prog = _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"
                    "   With it, only real catches are counted. Without it, catches are estimated.",
@@ -163,8 +171,58 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     cv2.destroyAllWindows()
     save(cfg, path)
     print(f"\nSaved to {path}")
-    print(f"  reel region {cfg['reel']['region']}  bar {cfg['reel']['bar_color']}  fish {cfg['reel']['fish_color']}")
+    where = f"rod {rod['name']!r}: " if rod is not None else ""
+    print(f"  reel region {cfg['reel']['region']}  {where}bar {colours.get('bar_color', cfg['reel']['bar_color'])}"
+          f"  fish {colours.get('fish_color', cfg['reel']['fish_color'])}")
     if cfg["progress"]["enabled"]:
         print(f"  progress bar {cfg['progress']['region']}  fill {cfg['progress']['fill_color']}")
     print(f"  shake region {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, mon)}")
     print("Tip: run `fisch-macro test-reel` while reeling by hand to check tracking live.")
+
+
+def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, delay: int = 6):
+    """Pick the region of the catch popup text, for the quest stop."""
+    import cv2
+
+    from .quest import ocr_text, tesseract_available
+
+    mon = capture.monitor
+    offset = (mon[0], mon[1])
+    print("Catch popup calibration. Catch a fish by hand so its name popup is on screen")
+    print("when the countdown ends.")
+    while True:
+        if image_path:
+            shot = cv2.imread(image_path)
+            if shot is None:
+                raise SystemExit(f"Could not read image {image_path}")
+        else:
+            _countdown(delay, "Get the catch popup on screen")
+            shot = capture.grab_monitor()
+        disp, scale = _fit(shot)
+        print("\n>> Is the popup with the fish name visible? SPACE/ENTER = use it, R = retake, Q = quit")
+        cv2.imshow(WIN, disp)
+        k = cv2.waitKey(0) & 0xFF
+        cv2.destroyWindow(WIN)
+        cv2.waitKey(1)
+        if k in (ord("q"), ord("Q"), 27):
+            print("Cancelled, nothing saved.")
+            return
+        if k in (ord("r"), ord("R")) and not image_path:
+            continue
+        break
+    region = _select("Box the popup TEXT: the fish name and its mutations, with a little margin",
+                     disp, scale, offset)
+    cv2.destroyAllWindows()
+    if not region:
+        print("No box drawn, nothing saved.")
+        return
+    cfg["quest"]["region"] = region
+    save(cfg, path)
+    print(f"\nSaved quest.region {region} to {path}")
+    if tesseract_available():
+        x, y, w, h = region
+        crop = shot[y - offset[1]: y - offset[1] + h, x - offset[0]: x - offset[0] + w]
+        print(f"OCR reads: {ocr_text(crop)!r}")
+        print("If that's garbled, draw the box tighter around the text.")
+    else:
+        print("Install Tesseract OCR to use the quest stop (see `fisch-macro doctor`).")

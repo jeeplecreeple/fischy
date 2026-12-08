@@ -121,7 +121,7 @@ def uinput_available() -> tuple[bool, str]:
     if not os.path.exists("/dev/uinput"):
         return False, "/dev/uinput does not exist (sudo modprobe uinput)"
     if not os.access("/dev/uinput", os.W_OK):
-        return False, "no write access to /dev/uinput (run ./install.sh --with-uinput, then log out/in)"
+        return False, "no write access to /dev/uinput (re-run the installer with --with-uinput, then log out/in)"
     try:
         import evdev  # noqa: F401
     except ImportError:

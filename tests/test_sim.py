@@ -168,18 +168,24 @@ def test_shake_detection():
     assert found and abs(found[0][0] - 600) < 3 and abs(found[0][1] - 250) < 3
 
 
-def test_controller_tracks_fish():
-    """Pure physics sim, no screen: the fish should be inside the bar most of the time."""
-    rng = random.Random(1)
-    ctrl = ReelController(0.15, 0.15)
+def _controller_sim(seed=1, drop_p=0.0, burst=0, n=6000, deadzone=0.15, lookahead=0.15):
+    """Pure physics sim, no screen. Returns the fraction of time the fish was inside the bar.
+
+    With drop_p > 0, the fish marker goes missing for `burst` frames at a time.
+    """
+    rng = random.Random(seed)
+    ctrl = ReelController(deadzone, lookahead)
     bar_x, bar_v, bw, tw = 300.0, 0.0, 180, 773
     fish, target = 400.0, 400.0
-    inside = 0
-    n = 6000
+    inside = hidden = 0
     dt = 1 / 100
     for i in range(n):
         t = i * dt
-        hold = ctrl.update(t, (bar_x, bar_x + bw), fish)
+        if hidden <= 0 and rng.random() < drop_p:
+            hidden = burst
+        seen = None if hidden > 0 else fish
+        hidden -= 1
+        hold = ctrl.update(t, (bar_x, bar_x + bw), seen, tw)
         bar_v = max(-700, min(700, bar_v + (1400 if hold else -1400) * dt))
         bar_x = min(max(bar_x + bar_v * dt, 0), tw - bw)
         if bar_x in (0, tw - bw):
@@ -188,15 +194,29 @@ def test_controller_tracks_fish():
             target = rng.uniform(10, tw - 10)
         fish += max(-2.6, min(2.6, target - fish))
         inside += bar_x <= fish <= bar_x + bw
-    ratio = inside / n
+    return inside / n
+
+
+def test_controller_tracks_fish():
+    ratio = _controller_sim()
     print(f"controller: fish inside bar {ratio:.1%}")
     assert ratio > 0.9
 
 
+def test_controller_keeps_tracking_when_fish_drops_out():
+    """The fish marker vanishes for 0.4 s at a time. Holding its last position scored ~59%."""
+    ratio = sum(_controller_sim(seed, drop_p=0.03, burst=40) for seed in range(3)) / 3
+    print(f"controller with dropouts: fish inside bar {ratio:.1%}")
+    assert ratio > 0.8
+
+
 def _run_macro(cfg, game):
     log_lines = []
+    import tempfile
+
     ctl = Control(Path("/tmp/fisch-test.ctl"))
-    m = Macro(cfg, game, game, ctl, lambda s: log_lines.append(s))
+    tune = Path(tempfile.mkdtemp()) / "tuning.toml"
+    m = Macro(cfg, game, game, ctl, lambda s: log_lines.append(s), tuning_path=tune)
     reason = m.run()
     return m, reason, log_lines
 
@@ -237,6 +257,104 @@ def test_escapes_are_not_counted():
     assert m.caught == wins and m.escaped >= losses
 
 
+def test_autotune_improves_bad_settings():
+    """Start from settings that track badly; the tuner should find better ones."""
+    from fischmacro.rods import AutoTuner
+
+    tuner = AutoTuner({"lookahead": 0.02, "deadzone": 0.03}, reels_per_trial=3, rng=random.Random(7))
+    start = _controller_sim(seed=100, n=1500, **tuner.params())
+    for reel in range(150):
+        tuner.record(_controller_sim(seed=reel, n=1500, **tuner.params()))
+    end = _controller_sim(seed=100, n=1500, **tuner.best)
+    print(f"autotune: {start:.1%} -> {end:.1%} with {tuner.best}")
+    assert end > start + 0.03
+    state = tuner.state()
+    again = AutoTuner({"lookahead": 0.1, "deadzone": 0.1}, state)
+    assert again.best == tuner.best  # learned values carry over to the next run
+
+
+def test_rods_switch_after_catches():
+    game = FakeGame(random.Random(6))
+    keys = []
+    real_tap = game.key_tap
+    game.key_tap = lambda name, hold=0.0: (keys.append(name), real_tap(name, hold))
+    cfg = _cfg(general__target_fish=5, rods__switch_after_catches=2, rods__equip_delay=0.05,
+               rods__active="Basic")
+    cfg["rod"] = [{"name": "Basic", "key": "1"}, {"name": "Rapid", "key": "2", "lookahead": 0.12}]
+    assert not C.validate(cfg)
+    m, reason, log = _run_macro(cfg, game)
+    assert reason == "target reached" and m.caught == 5
+    switches = [k for k in keys if k in ("1", "2")]
+    print(f"rod keys pressed: {switches}")
+    assert switches == ["2", "1"]  # Basic -> Rapid after 2, Rapid -> Basic after 4
+    assert any("Switching to Rapid" in line for line in log)
+
+
+def test_rod_config_validation():
+    import copy
+
+    cfg = copy.deepcopy(C.DEFAULTS)
+    cfg["rod"] = [{"name": "Basic", "key": "1"}]
+    cfg["rods"]["active"] = "Nope"
+    cfg["rods"]["switch_after_catches"] = 3
+    errs = " ".join(C.validate(cfg))
+    assert "no [[rod]] with that name" in errs and "fewer than two" in errs
+
+
+def test_quest_matching():
+    from fischmacro.quest import Quest, Target, fuzzy_contains
+
+    t = Target.from_cfg({"name": "Pike", "mutations": ["Albino"], "sub_mutations": ["Shiny"], "count": 2})
+    assert t.matches("You caught a Shiny Albino Pike!")
+    assert t.matches("Shiny A1bino Pike (2.4kg)")  # OCR slip in a long word
+    assert not t.matches("Albino Pike")  # missing Shiny
+    assert not t.matches("Shiny Abyssal Pike")
+    assert not fuzzy_contains("Bag Pike", "Big")  # short words must be exact
+    assert fuzzy_contains("ShinyAlbinoPike", "Albino")  # glued words
+    q = Quest([{"name": "Pike", "count": 2}, {"name": "Great White Shark"}], "all")
+    q.record("Pike")
+    q.record("Great Whlte Shark")
+    assert not q.complete
+    q.record("Mossy Pike")
+    assert q.complete, q.progress()
+
+
+def test_quest_ocr_reads_popup():
+    """Render popup-like text and read it back with the real Tesseract, if installed."""
+    import shutil
+
+    import cv2
+
+    from fischmacro.quest import Target, ocr_text
+
+    if not shutil.which("tesseract"):
+        print("tesseract not installed, skipping")
+        return
+    img = np.zeros((60, 520, 3), np.uint8)
+    img[:] = (60, 40, 30)
+    cv2.putText(img, "Sparkling Albino Pike", (10, 42), cv2.FONT_HERSHEY_DUPLEX, 1.1, (255, 255, 255), 2)
+    text = ocr_text(img)
+    print(f"ocr: {text!r}")
+    assert Target.from_cfg({"name": "Pike", "mutations": ["Albino"], "sub_mutations": ["Sparkling"]}).matches(text)
+
+
+def test_quest_stops_the_run():
+    game = FakeGame(random.Random(8))
+    popups = iter(["Mossy Bass", "Albino Pike", "Pike", "Shiny Albino Pike"] + ["Trout"] * 20)
+    cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
+               quest__read_delay=0.01, quest__read_tries=1)
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
+    assert not C.validate(cfg)
+    log_lines = []
+    import tempfile
+
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append,
+              tuning_path=Path(tempfile.mkdtemp()) / "t.toml", ocr=lambda img: next(popups))
+    reason = m.run()
+    print(f"quest: {reason}, caught {m.caught}")
+    assert reason.startswith("quest complete") and m.caught == 4
+
+
 def test_config_roundtrip(tmp_path=None):
     import copy
     import tempfile
@@ -245,6 +363,9 @@ def test_config_roundtrip(tmp_path=None):
     p = d / "config.toml"
     cfg = copy.deepcopy(C.DEFAULTS)
     cfg["reel"]["region"] = [1, 2, 3, 4]
+    cfg["rod"] = [{"name": "Rapid Rod", "key": "2", "fish_color": [1, 2, 3]}]
+    cfg["rods"]["active"] = "Rapid Rod"
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "sub_mutations": [], "count": 2}]
     C.save(cfg, p)
     loaded, _ = C.load(p)
     assert loaded == cfg

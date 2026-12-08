@@ -101,12 +101,19 @@ class ReelController:
     left. We predict where bar and fish will be `lookahead` seconds from now and
     hold/release to keep the fish near the bar centre. Inside the dead zone we
     oppose the bar's current motion so it hovers instead of oscillating.
+
+    When the fish marker drops out of the reading (it blends into the bar, a
+    splash covers it, a frame is torn), we keep tracking an estimate: the fish
+    carries on at its last speed, slowing down, for up to `coast` seconds, then
+    stays where it was last estimated until it is seen again.
     """
 
-    def __init__(self, deadzone: float = 0.12, lookahead: float = 0.10, smoothing: float = 0.5):
+    def __init__(self, deadzone: float = 0.12, lookahead: float = 0.10, smoothing: float = 0.5,
+                 coast: float = 0.6):
         self.deadzone = deadzone
         self.lookahead = lookahead
         self.smoothing = smoothing
+        self.coast = coast
         self.reset()
 
     def reset(self):
@@ -115,21 +122,49 @@ class ReelController:
         self.prev_fish = None
         self.bar_v = 0.0
         self.fish_v = 0.0
+        self.fish_seen_t = None  # last time the fish was actually detected
+        self.fish_seen_x = None
+        self.missing = 0.0  # seconds the fish has been out of sight
 
-    def update(self, t: float, bar: tuple[float, float], fish: float | None) -> bool:
+    def _estimate_fish(self, t: float, track_w: float | None) -> float:
+        dt_seen = t - self.fish_seen_t
+        self.missing = dt_seen
+        tau = max(self.coast, 1e-3)
+        # Distance covered by a velocity that decays exponentially, capped at `coast` seconds.
+        span = min(dt_seen, self.coast)
+        x = self.fish_seen_x + self.fish_v * tau * (1 - np.exp(-span / tau))
+        if track_w is not None:
+            x = min(max(x, 0.0), float(track_w))
+        return float(x)
+
+    def update(self, t: float, bar: tuple[float, float], fish: float | None,
+               track_w: float | None = None) -> bool:
         left, right = bar
         c = (left + right) / 2.0
         w = max(right - left, 1.0)
-        if fish is None:
-            fish = self.prev_fish if self.prev_fish is not None else c
-        if self.prev_t is not None:
-            dt = max(t - self.prev_t, 1e-3)
-            a = self.smoothing
+        dt = max(t - self.prev_t, 1e-3) if self.prev_t is not None else None
+        a = self.smoothing
+        if dt is not None:
             self.bar_v = a * (c - self.prev_c) / dt + (1 - a) * self.bar_v
-            self.fish_v = a * (fish - self.prev_fish) / dt + (1 - a) * self.fish_v
+
+        if fish is not None:
+            if self.fish_seen_t is not None and dt is not None:
+                # Speed since the last real sighting, so a gap doesn't read as a jump.
+                gap = max(t - self.fish_seen_t, 1e-3)
+                self.fish_v = a * (fish - self.fish_seen_x) / gap + (1 - a) * self.fish_v
+            self.fish_seen_t, self.fish_seen_x = t, fish
+            self.missing = 0.0
+            fish_v = self.fish_v
+        elif self.fish_seen_t is not None:
+            fish = self._estimate_fish(t, track_w)
+            fish_v = self.fish_v * float(np.exp(-self.missing / max(self.coast, 1e-3)))
+            if self.missing > self.coast:
+                fish_v = 0.0
+        else:
+            fish, fish_v = c, 0.0  # never seen yet: hold the bar where it is
         self.prev_t, self.prev_c, self.prev_fish = t, c, fish
 
-        err = (fish + self.fish_v * self.lookahead) - (c + self.bar_v * self.lookahead)
+        err = (fish + fish_v * self.lookahead) - (c + self.bar_v * self.lookahead)
         dz = self.deadzone * w
         if err > dz:
             return True

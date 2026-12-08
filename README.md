@@ -8,15 +8,19 @@ It works only from **screen pixels and normal mouse/keyboard input**. It never r
 
 ## Install
 
+One line, nothing to download first:
+
 ```bash
-tar xzf fisch-macro.tar.gz && cd fisch-macro
-./install.sh            # asks whether to set up uinput (needed on Wayland)
+curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.sh | bash
 ```
 
+* It asks whether to set up uinput, which is needed on Wayland. Answer **y**, then **log out and back in**. To skip the question, add `-s -- --with-uinput` (or `--no-uinput`) after `bash`.
 * Installs into `~/.local/share/fisch-macro` (its own virtualenv) and adds the `fisch-macro` command to `~/.local/bin`.
-* On **Wayland**, answer **y** to the uinput question (or run `./install.sh --with-uinput`), then **log out and back in**.
 * Needs Python 3.10+ with venv (`sudo apt install python3-venv` on Debian/Ubuntu).
-* Uninstall: `./uninstall.sh`
+* **Update:** `fisch-macro update`, or run the same line again. Your config and tuning are kept.
+* **Uninstall:** `curl -fsSL https://raw.githubusercontent.com/jeeplecreeple/fischy/main/uninstall.sh | bash`
+
+From a checkout instead: `git clone https://github.com/jeeplecreeple/fischy && cd fischy && ./install.sh`.
 
 Then:
 
@@ -84,6 +88,38 @@ When it finishes, it runs `on_finish_command` if you set one. Example:
 on_finish_command = "notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'"
 ```
 
+## Rods
+
+Each rod can have its own profile with its hotbar key, its own reel colours and its own tuning.
+
+```bash
+fisch-macro calibrate --rod "Rapid Rod" --key 2   # make a profile and pick its colours
+fisch-macro run --rod "Rapid Rod"                 # say which rod you have equipped
+fisch-macro rods                                  # list rods and what auto-tune learned
+```
+
+* **Auto-tune** (`rods.autotune`, on by default) learns the best `reel.lookahead` and `reel.deadzone` for each rod while you fish. Every few reels it tries a small change and keeps it only if the fish stays in your bar more. What it learns is saved in `~/.config/fisch-macro/tuning.toml` and used next time. `fisch-macro rods --reset-tuning "Rapid Rod"` starts that rod over.
+* **Switching:** set `rods.switch_after_catches` or `rods.switch_after_minutes` and the macro rotates through your `[[rod]]` list in order, pressing each rod's key. Start with the `active` rod already equipped, since pressing a rod's key while it's held puts it away.
+* Any `[reel]` colour or tuning setting can go in a `[[rod]]` block to override it for that rod.
+
+## Quest stop (stop when you catch a specific fish)
+
+Tell it which fish you want, with any mutations, and it stops once it has caught enough of them. It reads the catch popup with OCR, so it needs Tesseract: `sudo apt install tesseract-ocr` (or your distro's `tesseract` package).
+
+```bash
+fisch-macro quest add "Pike" --mutation Albino --sub-mutation Shiny --count 2
+fisch-macro quest add "Great White Shark"       # any mutation, once
+fisch-macro calibrate --catch                     # box where the caught fish's name pops up
+fisch-macro test-ocr                              # check it reads the popup while you catch by hand
+fisch-macro run                                   # stops when every quest fish is caught
+```
+
+* `--mutation` / `-m` and `--sub-mutation` / `-s` (Big, Giant, Shiny, Sparkling) can be repeated. All listed ones must be on the fish. Leave them out to accept any.
+* The name matches anywhere in the popup, so `"Pike"` also matches `"Northern Pike"`. Use the full name.
+* Words are matched loosely, so a letter or two misread by OCR still counts.
+* `quest.stop_when = "any"` stops at the first finished fish instead of all of them.
+* `fisch-macro quest` lists them, `quest off` / `quest on` toggles the stop, `quest clear` empties the list. `run --no-quest` ignores it for one run.
+
 ## How it works
 
 ```
@@ -122,9 +158,9 @@ On multi-monitor Wayland setups, `click` shake mode can put clicks in the wrong 
 | Bar chases the fish but overshoots | Raise `reel.lookahead` (0.2) or `reel.deadzone` (0.2). |
 | Bar jitters / reacts late | Lower `reel.lookahead` (0.08). |
 | Bar runs away from the fish | `reel.invert = true` |
-| Fish shows as `?` in `test-reel` | Run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
-| Roblox ignores input on Wayland | Needs uinput: `./install.sh --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
-| `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then re-run `./install.sh`. |
+| Fish shows as `?` in `test-reel` | Short gaps are fine: the macro keeps predicting the fish for `reel.fish_coast` seconds. If it is `?` most of the time, run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
+| Roblox ignores input on Wayland | Needs uinput: run the install line with `bash -s -- --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
+| `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then run the install line again. |
 
 All settings, with comments: `fisch-macro config --edit`. Reset them: `fisch-macro config --reset`.
 
