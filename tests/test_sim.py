@@ -301,6 +301,60 @@ def test_rod_config_validation():
     assert "no [[rod]] with that name" in errs and "fewer than two" in errs
 
 
+def test_quest_matching():
+    from fischmacro.quest import Quest, Target, fuzzy_contains
+
+    t = Target.from_cfg({"name": "Pike", "mutations": ["Albino"], "sub_mutations": ["Shiny"], "count": 2})
+    assert t.matches("You caught a Shiny Albino Pike!")
+    assert t.matches("Shiny A1bino Pike (2.4kg)")  # OCR slip in a long word
+    assert not t.matches("Albino Pike")  # missing Shiny
+    assert not t.matches("Shiny Abyssal Pike")
+    assert not fuzzy_contains("Bag Pike", "Big")  # short words must be exact
+    assert fuzzy_contains("ShinyAlbinoPike", "Albino")  # glued words
+    q = Quest([{"name": "Pike", "count": 2}, {"name": "Great White Shark"}], "all")
+    q.record("Pike")
+    q.record("Great Whlte Shark")
+    assert not q.complete
+    q.record("Mossy Pike")
+    assert q.complete, q.progress()
+
+
+def test_quest_ocr_reads_popup():
+    """Render popup-like text and read it back with the real Tesseract, if installed."""
+    import shutil
+
+    import cv2
+
+    from fischmacro.quest import Target, ocr_text
+
+    if not shutil.which("tesseract"):
+        print("tesseract not installed, skipping")
+        return
+    img = np.zeros((60, 520, 3), np.uint8)
+    img[:] = (60, 40, 30)
+    cv2.putText(img, "Sparkling Albino Pike", (10, 42), cv2.FONT_HERSHEY_DUPLEX, 1.1, (255, 255, 255), 2)
+    text = ocr_text(img)
+    print(f"ocr: {text!r}")
+    assert Target.from_cfg({"name": "Pike", "mutations": ["Albino"], "sub_mutations": ["Sparkling"]}).matches(text)
+
+
+def test_quest_stops_the_run():
+    game = FakeGame(random.Random(8))
+    popups = iter(["Mossy Bass", "Albino Pike", "Pike", "Shiny Albino Pike"] + ["Trout"] * 20)
+    cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
+               quest__read_delay=0.01, quest__read_tries=1)
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
+    assert not C.validate(cfg)
+    log_lines = []
+    import tempfile
+
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append,
+              tuning_path=Path(tempfile.mkdtemp()) / "t.toml", ocr=lambda img: next(popups))
+    reason = m.run()
+    print(f"quest: {reason}, caught {m.caught}")
+    assert reason.startswith("quest complete") and m.caught == 4
+
+
 def test_config_roundtrip(tmp_path=None):
     import copy
     import tempfile
@@ -311,6 +365,7 @@ def test_config_roundtrip(tmp_path=None):
     cfg["reel"]["region"] = [1, 2, 3, 4]
     cfg["rod"] = [{"name": "Rapid Rod", "key": "2", "fish_color": [1, 2, 3]}]
     cfg["rods"]["active"] = "Rapid Rod"
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "sub_mutations": [], "count": 2}]
     C.save(cfg, p)
     loaded, _ = C.load(p)
     assert loaded == cfg

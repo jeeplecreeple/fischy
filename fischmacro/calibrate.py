@@ -178,3 +178,51 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
         print(f"  progress bar {cfg['progress']['region']}  fill {cfg['progress']['fill_color']}")
     print(f"  shake region {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, mon)}")
     print("Tip: run `fisch-macro test-reel` while reeling by hand to check tracking live.")
+
+
+def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, delay: int = 6):
+    """Pick the region of the catch popup text, for the quest stop."""
+    import cv2
+
+    from .quest import ocr_text, tesseract_available
+
+    mon = capture.monitor
+    offset = (mon[0], mon[1])
+    print("Catch popup calibration. Catch a fish by hand so its name popup is on screen")
+    print("when the countdown ends.")
+    while True:
+        if image_path:
+            shot = cv2.imread(image_path)
+            if shot is None:
+                raise SystemExit(f"Could not read image {image_path}")
+        else:
+            _countdown(delay, "Get the catch popup on screen")
+            shot = capture.grab_monitor()
+        disp, scale = _fit(shot)
+        print("\n>> Is the popup with the fish name visible? SPACE/ENTER = use it, R = retake, Q = quit")
+        cv2.imshow(WIN, disp)
+        k = cv2.waitKey(0) & 0xFF
+        cv2.destroyWindow(WIN)
+        cv2.waitKey(1)
+        if k in (ord("q"), ord("Q"), 27):
+            print("Cancelled, nothing saved.")
+            return
+        if k in (ord("r"), ord("R")) and not image_path:
+            continue
+        break
+    region = _select("Box the popup TEXT: the fish name and its mutations, with a little margin",
+                     disp, scale, offset)
+    cv2.destroyAllWindows()
+    if not region:
+        print("No box drawn, nothing saved.")
+        return
+    cfg["quest"]["region"] = region
+    save(cfg, path)
+    print(f"\nSaved quest.region {region} to {path}")
+    if tesseract_available():
+        x, y, w, h = region
+        crop = shot[y - offset[1]: y - offset[1] + h, x - offset[0]: x - offset[0] + w]
+        print(f"OCR reads: {ocr_text(crop)!r}")
+        print("If that's garbled, draw the box tighter around the text.")
+    else:
+        print("Install Tesseract OCR to use the quest stop (see `fisch-macro doctor`).")

@@ -92,6 +92,14 @@ DEFAULTS: dict = {
         "equip_delay": 1.5,
     },
     "rod": [],
+    "quest": {
+        "enabled": False,
+        "region": [],
+        "stop_when": "all",
+        "read_delay": 0.5,
+        "read_tries": 3,
+    },
+    "quest_fish": [],
     "progress": {
         "enabled": False,
         "region": [],
@@ -141,6 +149,12 @@ COMMENTS = {
     "rods.switch_after_minutes": "Switch to the next rod after this many minutes on one rod (0 = never)",
     "rods.equip_delay": "Seconds to wait after pressing a rod's key before casting",
     "rod": "One block per rod. name and key (its hotbar key) are required; any reel colour or tuning\n# setting can be added to override [reel] for that rod. Example:\n#   [[rod]]\n#   name = \"Rapid Rod\"\n#   key = \"2\"\n#   fish_color = [67, 75, 91]\n# `fisch-macro calibrate --rod NAME` fills in the colours for you",
+    "quest": "Quest stop: read the catch popup with OCR (needs `tesseract`) and stop once the\n# [[quest_fish]] below are caught. `fisch-macro calibrate --catch` sets the region",
+    "quest.region": "[x, y, w, h] of the catch popup text (the fish name and its mutations)",
+    "quest.stop_when": "all = stop when every [[quest_fish]] is done, any = when the first one is",
+    "quest.read_delay": "Seconds after the reel ends before reading the popup",
+    "quest.read_tries": "Read the popup up to this many times (0.3 s apart) until a fish name shows",
+    "quest_fish": "One block per fish you want. Words are matched loosely to allow OCR mistakes.\n# The name matches anywhere in the popup, so \"Pike\" also matches \"Northern Pike\": use the full name.\n#   [[quest_fish]]\n#   name = \"Pike\"\n#   mutations = [\"Albino\"]        # all must be on the fish, [] = any\n#   sub_mutations = [\"Shiny\"]     # Big / Giant / Shiny / Sparkling, [] = any\n#   count = 2",
     "progress": "Read the progress bar to tell catches from escapes exactly. `calibrate` sets this up.\n# Off = estimate from how long the fish stayed in your bar (reel.catch_min_inside)",
 }
 
@@ -254,6 +268,19 @@ def validate(cfg: dict) -> list[str]:
             key_code(str(rod["key"]))
         except ValueError as e:
             errors.append(f"rod {rod['name']!r} key: {e}")
+    q = cfg["quest"]
+    if q["enabled"]:
+        if len(q["region"]) != 4:
+            errors.append("quest.enabled is true but quest.region is not set (run calibrate --catch)")
+        if not cfg["quest_fish"]:
+            errors.append("quest.enabled is true but no [[quest_fish]] are listed")
+        if q["stop_when"] not in ("all", "any"):
+            errors.append("quest.stop_when must be all or any")
+    for i, t in enumerate(cfg["quest_fish"]):
+        if not isinstance(t, dict) or not str(t.get("name", "")).strip():
+            errors.append(f"quest_fish #{i + 1} needs a name")
+        elif not isinstance(t.get("mutations", []), list) or not isinstance(t.get("sub_mutations", []), list):
+            errors.append(f"quest_fish {t['name']!r}: mutations and sub_mutations must be lists")
     active = cfg["rods"]["active"]
     if active and active.lower() not in names:
         errors.append(f"rods.active is {active!r} but there is no [[rod]] with that name")

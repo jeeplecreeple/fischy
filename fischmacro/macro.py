@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region
+from .quest import Quest, ocr_text
 from .rods import AutoTuner, find_rod, load_tuning, reel_settings, rod_key, save_tuning
 from .vision import ReelController, find_shake_buttons, progress_fraction, read_reel
 
@@ -28,7 +29,7 @@ class Logger:
 
 
 class Macro:
-    def __init__(self, cfg, capture, inp, control, log: Logger, tuning_path=None):
+    def __init__(self, cfg, capture, inp, control, log: Logger, tuning_path=None, ocr=None):
         self.cfg = cfg
         self.cap = capture
         self.inp = inp
@@ -39,6 +40,10 @@ class Macro:
         self.reel_region = resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon)
         pc = cfg["progress"]
         self.progress_region = resolve_region(pc["region"], None, mon) if pc["enabled"] else None
+        qc = cfg["quest"]
+        self.quest = Quest(cfg["quest_fish"], qc["stop_when"]) if qc["enabled"] else Quest([])
+        self.quest_region = resolve_region(qc["region"], None, mon) if self.quest else None
+        self.ocr = ocr or ocr_text
 
         self.caught = 0
         self.escaped = 0
@@ -274,6 +279,8 @@ class Macro:
                      f"lookahead {self.rc['lookahead']:.2f}, deadzone {self.rc['deadzone']:.2f}"
                      + (", auto-tune on" if self.tuner else ""))
         self.log(f"Reel region {self.reel_region}, shake region {self.shake_region}")
+        if self.quest:
+            self.log(f"Quest: {self.quest.progress()} (stops when {self.quest.stop_when} are done)")
         if self.progress_region:
             self.log(f"Counting catches from the progress bar at {self.progress_region}")
         else:
@@ -291,6 +298,9 @@ class Macro:
                     break
                 if max_s and self.elapsed() >= max_s:
                     reason = "time limit"
+                    break
+                if self.quest.complete:
+                    reason = "quest complete: " + self.quest.progress()
                     break
                 if self.fail_streak >= int(g["max_failed_casts"]):
                     reason = f"{self.fail_streak} casts in a row without a bite"
@@ -327,8 +337,43 @@ class Macro:
         else:
             self.escaped += 1
             self.log(f"Fish escaped (reel {dur:.1f}s{how}). Escapes so far: {self.escaped}")
+        if self.quest:
+            self._check_quest(ok)
         self._sleep(self.cfg["general"]["after_catch_delay"])
         self._maybe_rotate_rod()
+
+    def _read_popup(self) -> str:
+        qc = self.cfg["quest"]
+        self._sleep(qc["read_delay"])
+        text = ""
+        for i in range(max(1, int(qc["read_tries"]))):
+            if i:
+                self._sleep(0.3)
+            try:
+                text = self.ocr(self.cap.grab(self.quest_region))
+            except Exception as e:  # tesseract missing, timed out...
+                self.log(f"Could not read the catch popup: {e}")
+                return ""
+            if len(text.strip()) >= 3:
+                break
+        return text
+
+    def _check_quest(self, ok: bool):
+        text = self._read_popup()
+        if not text:
+            if ok:
+                self.log("Catch popup: no text read (check quest.region with `fisch-macro test-ocr`)")
+            return
+        hits = self.quest.record(text)
+        self.log(f"Catch popup: {text!r}")
+        if hits and not ok:
+            # The popup names our fish, so it was a catch after all.
+            self.escaped -= 1
+            self.caught += 1
+            self.rod_caught += 1
+            self.log("The popup shows a catch, counting it")
+        for t in hits:
+            self.log(f"Quest: {t.describe()} {t.caught}/{t.count}{'  DONE' if t.done else ''}")
 
     def finish(self, reason: str):
         mins = self.elapsed() / 60

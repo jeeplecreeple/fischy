@@ -44,6 +44,10 @@ def cmd_run(args) -> int:
         cfg["general"]["start_delay"] = args.delay
     if args.rod is not None:
         cfg["rods"]["active"] = args.rod
+    if args.quest:
+        cfg["quest"]["enabled"] = True
+    if args.no_quest:
+        cfg["quest"]["enabled"] = False
     if errs := validate(cfg):
         return _die("bad config " + str(path) + ":\n  " + "\n  ".join(errs))
 
@@ -59,6 +63,11 @@ def cmd_run(args) -> int:
     except RuntimeError as e:
         return _die(str(e))
     log(f"Capture: {cap.name}   Input: {inp.name}")
+    if cfg["quest"]["enabled"]:
+        from .quest import tesseract_available
+
+        if not tesseract_available():
+            return _die("the quest stop needs Tesseract OCR: " + _tesseract_hint())
 
     control = Control()
     hk = None
@@ -136,6 +145,11 @@ def cmd_calibrate(args) -> int:
             monitor = (0, 0, img.shape[1], img.shape[0])
 
         cap = _Dummy()
+    if args.catch:
+        from .calibrate import calibrate_catch
+
+        calibrate_catch(cfg, path, cap, image_path=args.image, delay=args.delay)
+        return 0
     calibrate(cfg, path, cap, image_path=args.image, delay=args.delay, rod_name=args.rod)
     return 0
 
@@ -245,6 +259,7 @@ def cmd_doctor(args) -> int:
         in_input = False
     print(f"input grp: {'yes (evdev hotkeys work)' if in_input else 'no (evdev hotkeys need it)'}")
     print(f"grim:      {'found' if shutil.which('grim') else 'not found'}")
+    print(f"tesseract: {'found' if shutil.which('tesseract') else 'not found (only needed for the quest stop)'}")
     if shutil.which("flatpak"):
         r = subprocess.run(["flatpak", "info", "org.vinegarhq.Sober"], capture_output=True)
         print(f"Sober:     {'installed (flatpak)' if r.returncode == 0 else 'not found as flatpak'}")
@@ -263,6 +278,86 @@ def cmd_doctor(args) -> int:
         cap.close()
     except RuntimeError as e:
         print(f"Capture:   FAILED - {e}")
+    return 0
+
+
+# ------------------------------------------------------------------------ quest
+def _tesseract_hint() -> str:
+    for mgr, cmd in (("apt", "sudo apt install tesseract-ocr"), ("dnf", "sudo dnf install tesseract"),
+                     ("pacman", "sudo pacman -S tesseract tesseract-data-eng"),
+                     ("zypper", "sudo zypper install tesseract-ocr")):
+        if shutil.which(mgr):
+            return cmd
+    return "install the 'tesseract' package"
+
+
+def cmd_quest(args) -> int:
+    from .quest import Target
+
+    cfg, path = load_or_init(args.config)
+    fish = cfg["quest_fish"]
+    if args.action == "add":
+        if not args.name:
+            return _die("give the fish name, e.g. fisch-macro quest add \"Pike\" --mutation Albino")
+        fish.append({"name": args.name, "mutations": args.mutation or [],
+                     "sub_mutations": args.sub_mutation or [], "count": args.count})
+        if not args.keep_off:
+            cfg["quest"]["enabled"] = True
+        if errs := validate(cfg):
+            print("note: " + "; ".join(errs))
+        save(cfg, path)
+        print(f"Added: {Target.from_cfg(fish[-1]).describe()} x{args.count}")
+    elif args.action == "clear":
+        cfg["quest_fish"] = []
+        cfg["quest"]["enabled"] = False
+        save(cfg, path)
+        print("Quest list cleared and quest stop turned off.")
+        return 0
+    elif args.action == "off":
+        cfg["quest"]["enabled"] = False
+        save(cfg, path)
+        print("Quest stop turned off (list kept).")
+        return 0
+    elif args.action == "on":
+        cfg["quest"]["enabled"] = True
+        save(cfg, path)
+    q = cfg["quest"]
+    print(f"Quest stop: {'ON' if q['enabled'] else 'off'}, stops when {q['stop_when']} are caught")
+    for t in cfg["quest_fish"]:
+        tt = Target.from_cfg(t)
+        print(f"  {tt.describe():<40} x{tt.count}")
+    if not cfg["quest_fish"]:
+        print("  (no fish listed)")
+    if q["enabled"] and len(q["region"]) != 4:
+        print("Next: fisch-macro calibrate --catch   (pick where the catch popup text appears)")
+    return 0
+
+
+def cmd_test_ocr(args) -> int:
+    from .quest import Quest, ocr_text, tesseract_available
+
+    if not tesseract_available():
+        return _die("Tesseract OCR is not installed: " + _tesseract_hint())
+    cfg, _ = load(args.config)
+    region = resolve_region(cfg["quest"]["region"], None, (0, 0, 0, 0))
+    if not region:
+        return _die("quest.region is not set. Run: fisch-macro calibrate --catch")
+    try:
+        cap = _open_capture(cfg)
+    except RuntimeError as e:
+        return _die(str(e))
+    print(f"Catch a fish: reading the popup region {region} every second for {args.seconds:.0f}s.")
+    q = Quest(cfg["quest_fish"])
+    end = time.monotonic() + args.seconds
+    try:
+        while time.monotonic() < end:
+            text = ocr_text(cap.grab(region))
+            hits = [t.describe() for t in q.targets if t.matches(text)]
+            print(f"  {text!r}" + (f"  -> matches {', '.join(hits)}" if hits else ""))
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    cap.close()
     return 0
 
 
@@ -345,6 +440,8 @@ def main(argv=None) -> int:
     r.add_argument("--delay", type=float, help="seconds before starting")
     r.add_argument("--no-hotkeys", action="store_true")
     r.add_argument("--rod", help="name of the rod you have equipped (a [[rod]] in the config)")
+    r.add_argument("--quest", action="store_true", help="turn the quest stop on for this run")
+    r.add_argument("--no-quest", action="store_true", help="turn the quest stop off for this run")
     r.set_defaults(fn=cmd_run)
 
     c = sub.add_parser("calibrate", parents=[common], help="pick reel/shake regions and colours")
@@ -352,6 +449,7 @@ def main(argv=None) -> int:
     c.add_argument("--delay", type=int, default=6, help="countdown before the screenshot")
     c.add_argument("--rod", help="save the colours to this rod's profile instead of [reel]")
     c.add_argument("--key", help="with --rod: the hotbar key that equips the rod (creates the profile)")
+    c.add_argument("--catch", action="store_true", help="pick where the catch popup text appears (quest stop)")
     c.set_defaults(fn=cmd_calibrate)
 
     t = sub.add_parser("test-capture", parents=[common], help="save a screenshot with regions drawn")
@@ -368,6 +466,20 @@ def main(argv=None) -> int:
     t.set_defaults(fn=cmd_test_input)
 
     sub.add_parser("doctor", parents=[common], help="check environment & permissions").set_defaults(fn=cmd_doctor)
+
+    t = sub.add_parser("quest", parents=[common], help="list/add the fish to stop on (quest stop)")
+    t.add_argument("action", nargs="?", default="list", choices=["list", "add", "clear", "on", "off"])
+    t.add_argument("name", nargs="?", help="with add: fish name, e.g. \"Pike\"")
+    t.add_argument("--mutation", "-m", action="append", help="required mutation (repeatable)")
+    t.add_argument("--sub-mutation", "-s", action="append",
+                   help="required sub-mutation: Big, Giant, Shiny or Sparkling (repeatable)")
+    t.add_argument("--count", "-c", type=int, default=1, help="how many to catch (default 1)")
+    t.add_argument("--keep-off", action="store_true", help="with add: don't turn the quest stop on")
+    t.set_defaults(fn=cmd_quest)
+
+    t = sub.add_parser("test-ocr", parents=[common], help="read the catch popup live (quest stop)")
+    t.add_argument("--seconds", type=float, default=60)
+    t.set_defaults(fn=cmd_test_ocr)
 
     t = sub.add_parser("rods", parents=[common], help="list rod profiles and what auto-tune learned")
     t.add_argument("--reset-tuning", nargs="?", const="", metavar="ROD",

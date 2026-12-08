@@ -98,6 +98,24 @@ fisch-macro rods                                  # list rods and what auto-tune
 * **Switching:** set `rods.switch_after_catches` or `rods.switch_after_minutes` and the macro rotates through your `[[rod]]` list in order, pressing each rod's key. Start with the `active` rod already equipped, since pressing a rod's key while it's held puts it away.
 * Any `[reel]` colour or tuning setting can go in a `[[rod]]` block to override it for that rod.
 
+## Quest stop (stop when you catch a specific fish)
+
+Tell it which fish you want, with any mutations, and it stops once it has caught enough of them. It reads the catch popup with OCR, so it needs Tesseract: `sudo apt install tesseract-ocr` (or your distro's `tesseract` package).
+
+```bash
+fisch-macro quest add "Pike" --mutation Albino --sub-mutation Shiny --count 2
+fisch-macro quest add "Great White Shark"       # any mutation, once
+fisch-macro calibrate --catch                     # box where the caught fish's name pops up
+fisch-macro test-ocr                              # check it reads the popup while you catch by hand
+fisch-macro run                                   # stops when every quest fish is caught
+```
+
+* `--mutation` / `-m` and `--sub-mutation` / `-s` (Big, Giant, Shiny, Sparkling) can be repeated. All listed ones must be on the fish. Leave them out to accept any.
+* The name matches anywhere in the popup, so `"Pike"` also matches `"Northern Pike"`. Use the full name.
+* Words are matched loosely, so a letter or two misread by OCR still counts.
+* `quest.stop_when = "any"` stops at the first finished fish instead of all of them.
+* `fisch-macro quest` lists them, `quest off` / `quest on` toggles the stop, `quest clear` empties the list. `run --no-quest` ignores it for one run.
+
 ## How it works
 
 ```
