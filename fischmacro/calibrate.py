@@ -1,0 +1,154 @@
+"""Interactive calibration: pick regions and colours on a screenshot of the reel minigame."""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region, save
+from .vision import read_reel
+
+WIN = "fisch-macro calibrate"
+
+
+def _countdown(seconds: int, msg: str):
+    for i in range(seconds, 0, -1):
+        print(f"  {msg} - screenshot in {i}...", flush=True)
+        time.sleep(1)
+
+
+def _fit(img, max_w=1500, max_h=850):
+    import cv2
+
+    h, w = img.shape[:2]
+    s = min(1.0, max_w / w, max_h / h)
+    return (cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img.copy()), s
+
+
+def _select(title: str, img, scale: float, offset):
+    import cv2
+
+    print(f"\n>> {title}\n   Drag a box, then press ENTER/SPACE. Press C to keep the current setting.")
+    x, y, w, h = cv2.selectROI(WIN, img, showCrosshair=False, fromCenter=False)
+    cv2.destroyWindow(WIN)
+    cv2.waitKey(1)
+    if w < 3 or h < 3:
+        return None
+    ox, oy = offset
+    return [ox + int(x / scale), oy + int(y / scale), max(1, int(w / scale)), max(1, int(h / scale))]
+
+
+def _pick_color(title: str, crop):
+    """Show a stretched crop and return the [R,G,B] under the first click (3x3 median)."""
+    import cv2
+
+    h, w = crop.shape[:2]
+    fx = min(1600 / w, 8.0) if w < 1600 else 1600 / w
+    fy = max(1.0, 220 / h)
+    big = cv2.resize(crop, None, fx=fx, fy=fy, interpolation=cv2.INTER_NEAREST)
+    clicked = []
+
+    def cb(ev, x, y, _flags, _param):
+        if ev == cv2.EVENT_LBUTTONDOWN:
+            clicked.append((int(x / fx), int(y / fy)))
+
+    print(f"\n>> {title}\n   Click on it. Press C to keep the current colour.")
+    cv2.namedWindow(WIN)
+    cv2.setMouseCallback(WIN, cb)
+    color = None
+    while True:
+        cv2.imshow(WIN, big)
+        k = cv2.waitKey(30) & 0xFF
+        if clicked:
+            x, y = clicked[0]
+            patch = crop[max(0, y - 1): y + 2, max(0, x - 1): x + 2].reshape(-1, 3)
+            b, g, r = np.median(patch, axis=0)
+            color = [int(r), int(g), int(b)]
+            break
+        if k in (27, ord("c"), ord("C")):
+            break
+    cv2.destroyWindow(WIN)
+    cv2.waitKey(1)
+    return color
+
+
+def _preview(cfg, crop):
+    import cv2
+
+    rc = cfg["reel"]
+    reading = read_reel(crop, rc)
+    vis = crop.copy()
+    if reading.bar:
+        l, r = (int(v) for v in reading.bar)
+        cv2.rectangle(vis, (l, 0), (r, vis.shape[0] - 1), (0, 255, 0), 1)
+    if reading.fish is not None:
+        x = int(reading.fish)
+        cv2.line(vis, (x, 0), (x, vis.shape[0] - 1), (0, 0, 255), 1)
+    h, w = vis.shape[:2]
+    big = cv2.resize(vis, None, fx=min(1600 / w, 8.0), fy=max(1.0, 220 / h), interpolation=cv2.INTER_NEAREST)
+    print(f"\n   Detection on your screenshot: {reading.describe()}")
+    print("   (green box = your bar, red line = fish). Press any key to continue.")
+    cv2.imshow(WIN, big)
+    cv2.waitKey(0)
+    cv2.destroyWindow(WIN)
+    cv2.waitKey(1)
+    return reading
+
+
+def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5):
+    import cv2
+
+    mon = capture.monitor
+    offset = (mon[0], mon[1])
+
+    print("Calibration. You need a screenshot with the REEL MINIGAME visible.")
+    print("Start fishing in Roblox so the reel bar is on screen when the countdown ends.")
+    while True:
+        if image_path:
+            shot = cv2.imread(image_path)
+            if shot is None:
+                raise SystemExit(f"Could not read image {image_path}")
+        else:
+            _countdown(delay, "Get the reel minigame on screen")
+            shot = capture.grab_monitor()
+        disp, scale = _fit(shot)
+        print("\n>> Is the reel bar visible? SPACE/ENTER = use this screenshot, R = retake, Q = quit")
+        cv2.imshow(WIN, disp)
+        k = cv2.waitKey(0) & 0xFF
+        cv2.destroyWindow(WIN)
+        cv2.waitKey(1)
+        if k in (ord("q"), ord("Q"), 27):
+            print("Cancelled, nothing saved.")
+            return
+        if k in (ord("r"), ord("R")) and not image_path:
+            continue
+        break
+
+    reel = _select("1/4  Select the REEL BAR strip (the whole track the bar moves along, keep it thin)",
+                   disp, scale, offset)
+    if reel:
+        cfg["reel"]["region"] = reel
+    reel_abs = resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon)
+    rx, ry, rw, rh = reel_abs
+    crop = shot[ry - offset[1]: ry - offset[1] + rh, rx - offset[0]: rx - offset[0] + rw]
+
+    if crop.size:
+        c = _pick_color("2/4  Click on YOUR BAR (the light box you control)", crop)
+        if c:
+            cfg["reel"]["bar_color"] = c
+        c = _pick_color("3/4  Click on the FISH marker (thin dark line/icon)", crop)
+        if c:
+            cfg["reel"]["fish_color"] = c
+        _preview(cfg, crop)
+
+    shake = _select("4/4  (Click-shake mode only) Select where SHAKE buttons pop up, or press C to skip",
+                    disp, scale, offset)
+    if shake:
+        cfg["shake"]["region"] = shake
+
+    cv2.destroyAllWindows()
+    save(cfg, path)
+    print(f"\nSaved to {path}")
+    print(f"  reel region {cfg['reel']['region']}  bar {cfg['reel']['bar_color']}  fish {cfg['reel']['fish_color']}")
+    print(f"  shake region {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, mon)}")
+    print("Tip: run `fisch-macro test-reel` while reeling by hand to check tracking live.")

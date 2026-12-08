@@ -1,0 +1,261 @@
+"""The fishing loop: cast -> shake until the reel starts -> play the reel -> repeat."""
+from __future__ import annotations
+
+import math
+import subprocess
+import time
+from datetime import datetime
+
+from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region
+from .vision import ReelController, find_shake_buttons, progress_fraction, read_reel
+
+
+class StopRequested(Exception):
+    pass
+
+
+class Logger:
+    def __init__(self, log_file: str = ""):
+        self.file = open(log_file, "a") if log_file else None
+
+    def __call__(self, msg: str):
+        line = f"[{datetime.now():%H:%M:%S}] {msg}"
+        print(line, flush=True)
+        if self.file:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+
+class Macro:
+    def __init__(self, cfg, capture, inp, control, log: Logger):
+        self.cfg = cfg
+        self.cap = capture
+        self.inp = inp
+        self.ctl = control
+        self.log = log
+        mon = capture.monitor
+        self.shake_region = resolve_region(cfg["shake"]["region"], DEFAULT_SHAKE_FRACTION, mon)
+        self.reel_region = resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon)
+        pc = cfg["progress"]
+        self.progress_region = resolve_region(pc["region"], None, mon) if pc["enabled"] else None
+
+        self.caught = 0
+        self.escaped = 0
+        self.no_bite = 0
+        self.fail_streak = 0
+        self.holding = False
+        self.nav_on = False
+        self.started = time.monotonic()
+
+    # -- helpers ---------------------------------------------------------
+    def _checkpoint(self) -> bool:
+        """Handle stop/pause. Returns True if we were paused (and have now resumed)."""
+        self.ctl.poll()
+        if self.ctl.stop:
+            raise StopRequested
+        if not self.ctl.paused:
+            return False
+        self._release_all()
+        self.log("Paused (press pause hotkey or `fisch-macro resume` to continue)")
+        paused_at = time.monotonic()
+        while self.ctl.paused:
+            time.sleep(0.1)
+            self.ctl.poll()
+            if self.ctl.stop:
+                raise StopRequested
+        self.started += time.monotonic() - paused_at  # don't count paused time
+        self.log("Resumed")
+        return True
+
+    def _sleep(self, seconds: float):
+        end = time.monotonic() + seconds
+        while True:
+            self._checkpoint()
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.05, left))
+
+    def _set_hold(self, hold: bool):
+        if hold != self.holding:
+            (self.inp.mouse_down if hold else self.inp.mouse_up)()
+            self.holding = hold
+
+    def _nav(self, on: bool):
+        if self.cfg["shake"]["nav_toggle"] and on != self.nav_on:
+            self.inp.key_tap(self.cfg["shake"]["nav_key"])
+            self.nav_on = on
+            time.sleep(0.05)
+
+    def _release_all(self):
+        try:
+            self._set_hold(False)
+        finally:
+            self.inp.mouse_up()
+            self.holding = False
+            if self.nav_on:
+                self._nav(False)
+
+    def _reel_reading(self):
+        return read_reel(self.cap.grab(self.reel_region), self.cfg["reel"])
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    def rate(self) -> float:
+        mins = self.elapsed() / 60
+        return self.caught / mins if mins > 0.05 else 0.0
+
+    # -- phases ----------------------------------------------------------
+    def cast(self):
+        c = self.cfg["cast"]
+        self._set_hold(True)
+        self._sleep(c["hold_seconds"])
+        self._set_hold(False)
+        self._sleep(c["wait_after_cast"])
+
+    def wait_for_bite(self) -> bool:
+        sc = self.cfg["shake"]
+        mode = sc["mode"]
+        deadline = time.monotonic() + self.cfg["cast"]["bite_timeout"]
+        hits = 0
+        last_press = 0.0
+        last_click = None  # (x, y, t)
+        try:
+            while time.monotonic() < deadline:
+                self._checkpoint()
+                if self._reel_reading().present:
+                    hits += 1
+                    if hits >= 2:
+                        return True
+                else:
+                    hits = 0
+                now = time.monotonic()
+                if mode == "navigation":
+                    self._nav(True)
+                    if now - last_press >= sc["interval"]:
+                        self.inp.key_tap(sc["confirm_key"])
+                        last_press = time.monotonic()
+                elif mode == "click":
+                    rx, ry, _, _ = self.shake_region
+                    for bx, by, _area in find_shake_buttons(self.cap.grab(self.shake_region), sc):
+                        ax, ay = rx + bx, ry + by
+                        if last_click and now - last_click[2] < 0.6 and math.dist(
+                            (ax, ay), last_click[:2]
+                        ) < sc["repeat_click_distance"]:
+                            continue
+                        self.inp.click(ax, ay)
+                        last_click = (ax, ay, time.monotonic())
+                        break
+                time.sleep(0.02)
+            return False
+        finally:
+            self._nav(False)
+
+    def reel(self) -> tuple[bool, float]:
+        rc = self.cfg["reel"]
+        ctrl = ReelController(rc["deadzone"], rc["lookahead"])
+        period = 1.0 / max(10, rc["loop_hz"])
+        start = last_seen = time.monotonic()
+        last_progress = None
+        try:
+            while True:
+                t0 = time.monotonic()
+                if self._checkpoint():
+                    ctrl.reset()
+                    last_seen = time.monotonic()
+                r = self._reel_reading()
+                now = time.monotonic()
+                if r.present:
+                    last_seen = now
+                    hold = ctrl.update(now, r.bar, r.fish)
+                    self._set_hold(hold != bool(rc["invert"]))
+                    if self.progress_region:
+                        last_progress = progress_fraction(
+                            self.cap.grab(self.progress_region), self.cfg["progress"]
+                        )
+                elif now - last_seen > rc["end_after_missing"]:
+                    break
+                if now - start > rc["max_duration"]:
+                    self.log("Reel took too long, giving up on this one")
+                    break
+                time.sleep(max(0.0, period - (time.monotonic() - t0)))
+        finally:
+            self._set_hold(False)
+        duration = last_seen - start
+        if self.progress_region:
+            ok = last_progress is not None and last_progress >= self.cfg["progress"]["success_fraction"]
+        else:
+            ok = duration >= 0.5
+        return ok, duration
+
+    # -- main loop -------------------------------------------------------
+    def run(self) -> str:
+        g = self.cfg["general"]
+        target = int(g["target_fish"])
+        max_s = float(g["max_minutes"]) * 60
+        self.log(
+            f"Target: {target or 'unlimited'} fish"
+            + (f", time limit {g['max_minutes']} min" if max_s else "")
+            + f" | shake: {self.cfg['shake']['mode']}"
+        )
+        self.log(f"Reel region {self.reel_region}, shake region {self.shake_region}")
+        reason = "stopped"
+        try:
+            for i in range(int(g["start_delay"]), 0, -1):
+                self.log(f"Starting in {i}... click into the Roblox window")
+                self._sleep(1)
+            self.started = time.monotonic()
+            while True:
+                if target and self.caught >= target:
+                    reason = "target reached"
+                    break
+                if max_s and self.elapsed() >= max_s:
+                    reason = "time limit"
+                    break
+                if self.fail_streak >= int(g["max_failed_casts"]):
+                    reason = f"{self.fail_streak} casts in a row without a bite"
+                    self.log("Too many casts with no reel detected. Check `fisch-macro test-capture`"
+                             " and your reel region/colours.")
+                    break
+                self.cycle()
+        except StopRequested:
+            reason = "stopped by user"
+        finally:
+            self._release_all()
+        self.finish(reason)
+        return reason
+
+    def cycle(self):
+        if not self._reel_reading().present:
+            self.cast()
+            if not self.wait_for_bite():
+                self.no_bite += 1
+                self.fail_streak += 1
+                self.log(f"No bite within {self.cfg['cast']['bite_timeout']:.0f}s, recasting")
+                return
+        self.fail_streak = 0
+        ok, dur = self.reel()
+        if ok:
+            self.caught += 1
+            tgt = self.cfg["general"]["target_fish"]
+            self.log(f"Caught #{self.caught}{'/' + str(tgt) if tgt else ''}  "
+                     f"(reel {dur:.1f}s, {self.rate():.1f} fish/min)")
+        else:
+            self.escaped += 1
+            self.log(f"Fish escaped (reel {dur:.1f}s). Escapes so far: {self.escaped}")
+        self._sleep(self.cfg["general"]["after_catch_delay"])
+
+    def finish(self, reason: str):
+        mins = self.elapsed() / 60
+        self.log(f"Finished: {reason}. Caught {self.caught}, escaped {self.escaped}, "
+                 f"no-bite casts {self.no_bite}, {mins:.1f} min")
+        cmd = self.cfg["general"]["on_finish_command"]
+        if cmd:
+            try:
+                subprocess.run(
+                    cmd.format(caught=self.caught, minutes=f"{mins:.1f}", reason=reason),
+                    shell=True, timeout=30,
+                )
+            except Exception as e:
+                self.log(f"on_finish_command failed: {e}")

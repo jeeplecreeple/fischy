@@ -1,0 +1,247 @@
+"""Offline tests: run the real macro loop against a simulated Fisch screen.
+
+    python -m pytest tests/   (or just: python tests/test_sim.py)
+"""
+import math
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fischmacro import config as C  # noqa: E402
+from fischmacro.control import Control  # noqa: E402
+from fischmacro.macro import Macro  # noqa: E402
+from fischmacro.vision import ReelController, find_shake_buttons, read_reel  # noqa: E402
+
+W, H = 1920, 1080
+BG = (40, 60, 120)  # BGR dark-blue track
+
+
+class FakeGame:
+    """Simulates cast -> shakes -> reel minigame with simple bar physics."""
+
+    def __init__(self, rng, fish_speed=1.0):
+        self.rng = rng
+        self.fish_speed = fish_speed
+        self.reset()
+
+    def reset(self):
+        self.state = "idle"
+        self.mouse = False
+        self.t_state = time.monotonic()
+        self.shakes_needed = 0
+        self.inside_frames = 0
+        self.frames = 0
+        self.result = []
+
+    # --- input side
+    def mouse_down(self):
+        self.mouse = True
+        if self.state == "idle":
+            self._go("casting")
+
+    def mouse_up(self):
+        if self.mouse and self.state == "casting":
+            self._go("shaking")
+            self.shakes_needed = self.rng.randint(2, 5)
+        self.mouse = False
+
+    def key_tap(self, name, hold=0.0):
+        if name == "ENTER" and self.state == "shaking":
+            self.shakes_needed -= 1
+            if self.shakes_needed <= 0:
+                self._start_reel()
+
+    def click(self, x, y):
+        if self.state == "shaking" and math.dist((x, y), self.button) < 50:
+            self.key_tap("ENTER")
+            self.button = (self.rng.randint(500, 1400), self.rng.randint(250, 650))
+
+    def move(self, x, y):
+        pass
+
+    def close(self):
+        pass
+
+    def _go(self, s):
+        self.state = s
+        self.t_state = time.monotonic()
+
+    def _start_reel(self):
+        self._go("reel")
+        self.track_w = 773
+        self.bar_w = 180
+        self.bar_x = 300.0
+        self.bar_v = 0.0
+        self.fish_x = 400.0
+        self.fish_target = 400.0
+        self.progress = 0.3
+        self.last = time.monotonic()
+
+    def _step(self):
+        now = time.monotonic()
+        dt = min(now - self.last, 0.05)
+        self.last = now
+        acc = 1400.0 if self.mouse else -1400.0
+        self.bar_v = max(-700, min(700, self.bar_v + acc * dt))
+        self.bar_x += self.bar_v * dt
+        if self.bar_x < 0:
+            self.bar_x, self.bar_v = 0, 0
+        if self.bar_x > self.track_w - self.bar_w:
+            self.bar_x, self.bar_v = self.track_w - self.bar_w, 0
+        if abs(self.fish_x - self.fish_target) < 5 or self.rng.random() < 0.01:
+            self.fish_target = self.rng.uniform(10, self.track_w - 10)
+        step = 260 * self.fish_speed * dt
+        self.fish_x += max(-step, min(step, self.fish_target - self.fish_x))
+        inside = self.bar_x <= self.fish_x <= self.bar_x + self.bar_w
+        self.frames += 1
+        self.inside_frames += inside
+        self.progress += (0.35 if inside else -0.25) * dt
+        if self.progress >= 1 or self.progress <= 0:
+            self.result.append((self.progress >= 1, self.inside_frames / max(self.frames, 1)))
+            self._go("idle")
+            self.inside_frames = self.frames = 0
+
+    # --- capture side
+    monitor = (0, 0, W, H)
+    virtual = (0, 0, W, H)
+    name = "fake"
+    button = (900, 400)
+
+    def grab(self, region):
+        x, y, w, h = region
+        img = np.zeros((h, w, 3), np.uint8)
+        img[:] = (30, 90, 30)
+        if self.state == "reel":
+            self._step()
+        rx, ry, rw, rh = C.resolve_region([], C.DEFAULT_REEL_FRACTION, self.monitor)
+        if self.state == "reel" and (x, y, w, h) == (rx, ry, rw, rh):
+            img[:] = BG
+            b0, b1 = int(self.bar_x), int(self.bar_x + self.bar_w)
+            img[:, b0:b1] = (241, 241, 241)
+            f = int(self.fish_x)
+            img[2:-2, max(0, f - 2): f + 3] = (91, 75, 67)  # BGR of [67,75,91]
+        if self.state == "shaking":
+            bx, by = self.button[0] - x, self.button[1] - y
+            yy, xx = np.ogrid[:h, :w]
+            img[(xx - bx) ** 2 + (yy - by) ** 2 < 45 ** 2] = (250, 250, 250)
+        return img
+
+    def grab_monitor(self):
+        return self.grab(self.monitor)
+
+
+def _cfg(**over):
+    import copy
+
+    cfg = copy.deepcopy(C.DEFAULTS)
+    cfg["general"].update(start_delay=0, after_catch_delay=0.05, target_fish=5)
+    cfg["cast"].update(hold_seconds=0.05, wait_after_cast=0.05, bite_timeout=5)
+    cfg["shake"]["interval"] = 0.02
+    for k, v in over.items():
+        sec, key = k.split("__")
+        cfg[sec][key] = v
+    return cfg
+
+
+def test_read_reel_synthetic():
+    img = np.zeros((30, 773, 3), np.uint8)
+    img[:] = BG
+    img[:, 200:380] = (241, 241, 241)
+    img[3:-3, 298:303] = (91, 75, 67)
+    r = read_reel(img, C.DEFAULTS["reel"])
+    assert r.present and abs(r.bar[0] - 200) <= 1 and abs(r.bar[1] - 379) <= 1
+    assert abs(r.fish - 300) <= 1
+    empty = np.zeros((30, 773, 3), np.uint8)
+    assert not read_reel(empty, C.DEFAULTS["reel"]).present
+
+
+def test_shake_detection():
+    img = np.zeros((499, 1125, 3), np.uint8)
+    yy, xx = np.ogrid[:499, :1125]
+    img[(xx - 600) ** 2 + (yy - 250) ** 2 < 45 ** 2] = 250
+    found = find_shake_buttons(img, C.DEFAULTS["shake"])
+    assert found and abs(found[0][0] - 600) < 3 and abs(found[0][1] - 250) < 3
+
+
+def test_controller_tracks_fish():
+    """Pure physics sim, no screen: the fish should be inside the bar most of the time."""
+    rng = random.Random(1)
+    ctrl = ReelController(0.15, 0.15)
+    bar_x, bar_v, bw, tw = 300.0, 0.0, 180, 773
+    fish, target = 400.0, 400.0
+    inside = 0
+    n = 6000
+    dt = 1 / 100
+    for i in range(n):
+        t = i * dt
+        hold = ctrl.update(t, (bar_x, bar_x + bw), fish)
+        bar_v = max(-700, min(700, bar_v + (1400 if hold else -1400) * dt))
+        bar_x = min(max(bar_x + bar_v * dt, 0), tw - bw)
+        if bar_x in (0, tw - bw):
+            bar_v = 0
+        if abs(fish - target) < 5 or rng.random() < 0.01:
+            target = rng.uniform(10, tw - 10)
+        fish += max(-2.6, min(2.6, target - fish))
+        inside += bar_x <= fish <= bar_x + bw
+    ratio = inside / n
+    print(f"controller: fish inside bar {ratio:.1%}")
+    assert ratio > 0.9
+
+
+def _run_macro(cfg, game):
+    log_lines = []
+    ctl = Control(Path("/tmp/fisch-test.ctl"))
+    m = Macro(cfg, game, game, ctl, lambda s: log_lines.append(s))
+    reason = m.run()
+    return m, reason, log_lines
+
+
+def test_full_loop_navigation():
+    game = FakeGame(random.Random(2))
+    m, reason, log = _run_macro(_cfg(), game)
+    wins = [r for r in game.result if r[0]]
+    print(f"navigation: reason={reason}, caught={m.caught}, escaped={m.escaped}, "
+          f"real wins={len(wins)}/{len(game.result)}, inside={[f'{r[1]:.0%}' for r in game.result]}")
+    assert reason == "target reached" and m.caught == 5
+    assert len(wins) == len(game.result)
+
+
+def test_full_loop_click_shake():
+    game = FakeGame(random.Random(3))
+    m, reason, _ = _run_macro(_cfg(shake__mode="click", general__target_fish=3), game)
+    assert reason == "target reached" and m.caught == 3
+
+
+def test_stop_on_no_bites():
+    game = FakeGame(random.Random(4))
+    game.key_tap = lambda *a, **k: None  # shakes never land -> never bites
+    cfg = _cfg(general__max_failed_casts=2, cast__bite_timeout=0.3)
+    m, reason, _ = _run_macro(cfg, game)
+    assert "without a bite" in reason and m.caught == 0
+
+
+def test_config_roundtrip(tmp_path=None):
+    import copy
+    import tempfile
+
+    d = Path(tempfile.mkdtemp())
+    p = d / "config.toml"
+    cfg = copy.deepcopy(C.DEFAULTS)
+    cfg["reel"]["region"] = [1, 2, 3, 4]
+    C.save(cfg, p)
+    loaded, _ = C.load(p)
+    assert loaded == cfg
+    assert not C.validate(loaded)
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            t = time.monotonic()
+            fn()
+            print(f"PASS {name} ({time.monotonic() - t:.1f}s)")

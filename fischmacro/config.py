@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib  # type: ignore
+
+import tomli_w
+
+
+def config_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "fisch-macro"
+
+
+def default_config_path() -> Path:
+    return config_dir() / "config.toml"
+
+
+# Default regions as fractions of the monitor (x, y, w, h), taken from a
+# 1920x1080 fullscreen Roblox window.  Run `fisch-macro calibrate` to set exact ones.
+DEFAULT_SHAKE_FRACTION = (0.207, 0.163, 0.586, 0.462)
+DEFAULT_REEL_FRACTION = (0.298, 0.842, 0.403, 0.028)
+
+DEFAULTS: dict = {
+    "general": {
+        "target_fish": 100,
+        "max_minutes": 0.0,
+        "start_delay": 5.0,
+        "after_catch_delay": 1.2,
+        "max_failed_casts": 15,
+        "on_finish_command": "",
+        "log_file": "",
+    },
+    "backend": {
+        "capture": "auto",
+        "input": "auto",
+        "monitor": 1,
+    },
+    "hotkeys": {
+        "enabled": True,
+        "pause": "F7",
+        "stop": "F8",
+    },
+    "cast": {
+        "hold_seconds": 0.9,
+        "wait_after_cast": 0.8,
+        "bite_timeout": 30.0,
+    },
+    "shake": {
+        "mode": "navigation",
+        "nav_key": "BACKSLASH",
+        "nav_toggle": True,
+        "confirm_key": "ENTER",
+        "interval": 0.08,
+        "region": [],
+        "white_threshold": 225,
+        "min_area": 0.002,
+        "max_area": 0.08,
+        "repeat_click_distance": 12,
+    },
+    "reel": {
+        "region": [],
+        "bar_color": [241, 241, 241],
+        "bar_tolerance": 18,
+        "bar_min_fill": 0.35,
+        "bar_min_width": 0.04,
+        "bar_max_width": 0.9,
+        "bar_max_gap": 0.03,
+        "fish_color": [67, 75, 91],
+        "fish_tolerance": 12,
+        "fish_min_fill": 0.25,
+        "deadzone": 0.15,
+        "lookahead": 0.15,
+        "invert": False,
+        "end_after_missing": 0.7,
+        "max_duration": 90.0,
+        "loop_hz": 120,
+    },
+    "progress": {
+        "enabled": False,
+        "region": [],
+        "fill_color": [255, 255, 255],
+        "tolerance": 40,
+        "success_fraction": 0.85,
+    },
+}
+
+COMMENTS = {
+    "general": "General behaviour",
+    "general.target_fish": "Stop after catching this many fish (0 = no limit)",
+    "general.max_minutes": "Stop after this many minutes (0 = no limit)",
+    "general.start_delay": "Seconds to wait after starting, so you can click into Roblox",
+    "general.after_catch_delay": "Pause after each reel so the catch popup clears",
+    "general.max_failed_casts": "Stop if this many casts in a row get no bite (something is wrong)",
+    "general.on_finish_command": "Shell command run when finished. {caught}, {minutes}, {reason} are filled in.\n# e.g. \"notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'\"",
+    "general.log_file": "Also append the log to this file (empty = off)",
+    "backend": "auto | mss | grim  (capture)   and   auto | uinput | x11  (input)",
+    "backend.monitor": "Monitor index for default regions/calibration (1 = primary)",
+    "hotkeys": "Global hotkeys (physical key names). Also: `fisch-macro pause|resume|stop` from any terminal/shortcut",
+    "cast.hold_seconds": "How long to hold left mouse to charge the cast",
+    "cast.wait_after_cast": "Wait after releasing before looking for shakes",
+    "cast.bite_timeout": "Recast if the reel minigame hasn't started after this many seconds",
+    "shake.mode": "navigation (UI-navigation key + Enter, most reliable) | click (find & click SHAKE buttons) | none",
+    "shake.nav_key": "Roblox 'UI Navigation Toggle' key. BACKSLASH = US '\\' key = UK '#' key (left of Enter)",
+    "shake.nav_toggle": "Press nav_key on before shaking and off after (set false if you leave UI navigation on yourself)",
+    "shake.region": "[x, y, w, h] where SHAKE buttons appear (click mode). [] = default",
+    "shake.white_threshold": "Click mode: min R,G,B for a pixel to count as part of the white SHAKE button",
+    "shake.min_area": "Click mode: min/max button size as a fraction of the shake region area",
+    "reel": "Reel minigame. Colours are [R, G, B]. Use `fisch-macro calibrate` to pick them",
+    "reel.region": "[x, y, w, h] thin strip covering the reel bar. [] = default",
+    "reel.bar_color": "Colour of YOUR bar (the light/white box you move)",
+    "reel.fish_color": "Colour of the fish marker (thin dark line/icon)",
+    "reel.deadzone": "Fraction of the bar width the fish may drift from centre before correcting",
+    "reel.lookahead": "Seconds of motion prediction (raise if it overshoots late, lower if it jitters)",
+    "reel.invert": "Set true if holding the mouse moves your bar LEFT for you",
+    "reel.end_after_missing": "Minigame counts as over once the bar is gone this many seconds",
+    "reel.loop_hz": "Max control loop rate",
+    "progress": "Optional: read the progress bar to tell catches from escapes. Off = every finished reel counts",
+}
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            deep_merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def load(path: str | os.PathLike | None = None) -> tuple[dict, Path]:
+    p = Path(path) if path else default_config_path()
+    cfg = copy.deepcopy(DEFAULTS)
+    if p.exists():
+        with open(p, "rb") as f:
+            deep_merge(cfg, tomllib.load(f))
+    return cfg, p
+
+
+def dumps(cfg: dict) -> str:
+    out = [
+        "# fisch-macro configuration",
+        "# Regions are [x, y, width, height] in screen pixels; [] means use the automatic default.",
+        "# Key names are physical keys: ENTER, BACKSLASH, F7, A, SPACE ...",
+        "",
+    ]
+    for section, values in cfg.items():
+        if not isinstance(values, dict):
+            out.append(tomli_w.dumps({section: values}).strip())
+            continue
+        if c := COMMENTS.get(section):
+            out.append(f"# {c}")
+        out.append(f"[{section}]")
+        for k, v in values.items():
+            if c := COMMENTS.get(f"{section}.{k}"):
+                out.append(f"# {c}")
+            out.append(tomli_w.dumps({k: v}).strip())
+        out.append("")
+    return "\n".join(out)
+
+
+def save(cfg: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(dumps(cfg))
+    tmp.replace(path)
+
+
+def load_or_init(path=None) -> tuple[dict, Path]:
+    cfg, p = load(path)
+    if not p.exists():
+        save(cfg, p)
+    return cfg, p
+
+
+def resolve_region(value, default_fraction, monitor) -> tuple[int, int, int, int] | None:
+    """monitor = (left, top, width, height). Returns absolute (x, y, w, h)."""
+    if value and len(value) == 4 and value[2] > 0 and value[3] > 0:
+        return tuple(int(v) for v in value)  # type: ignore[return-value]
+    if default_fraction is None:
+        return None
+    left, top, w, h = monitor
+    fx, fy, fw, fh = default_fraction
+    return (left + int(fx * w), top + int(fy * h), max(4, int(fw * w)), max(4, int(fh * h)))
+
+
+def validate(cfg: dict) -> list[str]:
+    errors = []
+    if cfg["shake"]["mode"] not in ("navigation", "click", "none"):
+        errors.append("shake.mode must be navigation, click or none")
+    if cfg["backend"]["capture"] not in ("auto", "mss", "grim"):
+        errors.append("backend.capture must be auto, mss or grim")
+    if cfg["backend"]["input"] not in ("auto", "uinput", "x11"):
+        errors.append("backend.input must be auto, uinput or x11")
+    for key in ("bar_color", "fish_color"):
+        c = cfg["reel"][key]
+        if not (isinstance(c, list) and len(c) == 3):
+            errors.append(f"reel.{key} must be [R, G, B]")
+    if cfg["progress"]["enabled"] and len(cfg["progress"]["region"]) != 4:
+        errors.append("progress.enabled is true but progress.region is not set (run calibrate)")
+    from .keymap import key_code
+    for name in ("nav_key", "confirm_key"):
+        try:
+            key_code(cfg["shake"][name])
+        except ValueError as e:
+            errors.append(f"shake.{name}: {e}")
+    for name in ("pause", "stop"):
+        try:
+            key_code(cfg["hotkeys"][name])
+        except ValueError as e:
+            errors.append(f"hotkeys.{name}: {e}")
+    return errors

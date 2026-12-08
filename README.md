@@ -1,0 +1,132 @@
+# fisch-macro
+
+A Linux auto-fisher for Roblox **Fisch**. It casts, shakes, plays the reel minigame and stops once it hits your fish target or time limit.
+
+It works only from **screen pixels and normal mouse/keyboard input**. It never reads, writes or injects into the game's memory. Works on X11 and Wayland, including Roblox running through **Sober**.
+
+---
+
+## Install
+
+```bash
+tar xzf fisch-macro.tar.gz && cd fisch-macro
+./install.sh            # asks whether to set up uinput (needed on Wayland)
+```
+
+* Installs into `~/.local/share/fisch-macro` (its own virtualenv) and adds the `fisch-macro` command to `~/.local/bin`.
+* On **Wayland**, answer **y** to the uinput question (or run `./install.sh --with-uinput`), then **log out and back in**.
+* Needs Python 3.10+ with venv (`sudo apt install python3-venv` on Debian/Ubuntu).
+* Uninstall: `./uninstall.sh`
+
+Then:
+
+```bash
+fisch-macro doctor       # shows what was detected and any problems
+```
+
+## In-game setup (Fisch)
+
+1. **Roblox settings → UI Navigation Toggle: on.** Note its key: usually `\`, which is the **`#` key next to Enter on UK keyboards**. The default `nav_key = "BACKSLASH"` means that physical key. If yours differs, change `shake.nav_key`.
+2. Turn **off** *Higher Brightness*, *Higher Saturation* and *Wind Shake* in Fisch's settings. They change the reel colours.
+3. Use a rod whose reel minigame has the standard white bar. Special rods recolour the bar; just run `calibrate` again with that rod.
+4. Play fullscreen or maximised, and don't move the window after calibrating.
+5. Keep the mouse pointer over the Roblox window, and keep Roblox focused while it runs.
+
+## Calibrate (do this once per rod / resolution)
+
+```bash
+fisch-macro calibrate
+```
+
+Start fishing by hand. When the **reel minigame** is on screen, the countdown takes a screenshot. Then:
+
+1. Drag a thin box over the reel bar track.
+2. Click **your bar** (the light box you move).
+3. Click the **fish marker**.
+4. *(Optional, click-shake mode only)* box the area where SHAKE buttons appear.
+
+It shows what it detected (green = bar, red = fish) and saves to `~/.config/fisch-macro/config.toml`.
+
+Check tracking live while you reel by hand (no input is sent):
+
+```bash
+fisch-macro test-reel
+```
+
+## Run
+
+```bash
+fisch-macro run                 # uses target_fish from config (default 100)
+fisch-macro run -n 50           # stop after 50 fish
+fisch-macro run -m 90           # stop after 90 minutes
+fisch-macro run -n 200 -m 120   # whichever comes first
+fisch-macro run --shake click   # click SHAKE buttons instead of UI navigation
+```
+
+You get 5 seconds to click into Roblox. Each catch is logged with a fish/min rate.
+
+| Control | How |
+|---|---|
+| Pause / resume | **F7**, or `fisch-macro toggle` |
+| Stop | **F8**, or `fisch-macro stop`, or Ctrl+C in the terminal |
+
+F7 and F8 work through evdev (when you're in the `input` group) or X11 key grabs. If neither is available, bind `fisch-macro toggle` and `fisch-macro stop` to keyboard shortcuts in your desktop's settings. That works on any desktop.
+
+The macro also stops on its own when:
+
+* it reaches `target_fish` or `max_minutes`, or
+* `max_failed_casts` casts in a row get no reel. Something is probably misaligned, so it stops instead of spamming.
+
+When it finishes, it runs `on_finish_command` if you set one. Example:
+
+```toml
+on_finish_command = "notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'"
+```
+
+## How it works
+
+```
+cast (hold LMB) → shake until reel bar appears → reel → count → repeat
+```
+
+* **Shake, `navigation` mode (default, most reliable):** turns on Roblox UI navigation, spams Enter on the SHAKE button, then turns navigation off when the reel starts.
+* **Shake, `click` mode:** finds white round SHAKE buttons in the shake region and clicks them.
+* **Reel:** reads the bar strip about 100 times a second. It finds your bar and the fish by colour, estimates both speeds, and holds or releases left-click to keep the fish near the middle of your bar. Holding pushes your bar right. If it's the other way round for you, set `reel.invert = true`.
+* **Counting:** by default, every finished reel counts as a catch. To count only real catches, turn on `[progress]`. Set `enabled = true` and give it the progress bar region and fill colour. A reel then counts only if the progress bar was at least 85% full when it ended.
+
+## Wayland notes
+
+| Session | Capture | Input |
+|---|---|---|
+| X11 | mss | X11 (XTest) or uinput |
+| Wayland + Roblox/Sober as an XWayland window | mss | uinput |
+| Wayland (Sway, Hyprland, other wlroots) | grim (slower) | uinput |
+| GNOME / KDE Wayland + native Wayland Sober | ✗ (see below) | uinput |
+
+Run `fisch-macro test-capture` and open `~/fisch-macro-capture.png`. If the Roblox window is black, the capture can't see it. The fix is to run Sober through XWayland:
+
+```bash
+flatpak override --user --nosocket=wayland --socket=x11 org.vinegarhq.Sober
+# undo later with: flatpak override --user --reset org.vinegarhq.Sober
+```
+
+On multi-monitor Wayland setups, `click` shake mode can put clicks in the wrong place. The default `navigation` mode only uses keys and the current pointer position, so it isn't affected.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Casts but never reels / "no bite" every time | `fisch-macro test-capture`: is the red box on the reel bar? Run `calibrate` again. |
+| Shake does nothing | UI Navigation must be on in Roblox, and `nav_key` must match its key. Try `--shake click`. |
+| Bar chases the fish but overshoots | Raise `reel.lookahead` (0.2) or `reel.deadzone` (0.2). |
+| Bar jitters / reacts late | Lower `reel.lookahead` (0.08). |
+| Bar runs away from the fish | `reel.invert = true` |
+| Fish shows as `?` in `test-reel` | Run `calibrate` again and click right on the fish marker, or raise `fish_tolerance`. |
+| Roblox ignores input on Wayland | Needs uinput: `./install.sh --with-uinput`, then log out and back in. Check with `fisch-macro test-input`. |
+| `evdev` failed to build | Install gcc + Python headers (the installer prints the command), then re-run `./install.sh`. |
+
+All settings, with comments: `fisch-macro config --edit`. Reset them: `fisch-macro config --reset`.
+
+## A note on rules
+
+Fisch currently tolerates macros, but sharing them in its official Discord isn't allowed. Roblox's own rules on automation are stricter than the game's. Use this on your own account and at your own risk.

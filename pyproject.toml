@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fisch-macro"
+version = "1.0.0"
+description = "Screen-reading auto-fisher for Roblox Fisch on Linux (X11 + Wayland / Sober)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "mss>=9.0",
+    "opencv-python>=4.8",
+    "python-xlib>=0.33",
+    "tomli-w>=1.0",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+# Needed for the uinput input backend (Wayland) and evdev hotkeys.
+uinput = ["evdev>=1.6"]
+
+[project.scripts]
+fisch-macro = "fischmacro.cli:main"
+
+[tool.setuptools]
+packages = ["fischmacro"]
