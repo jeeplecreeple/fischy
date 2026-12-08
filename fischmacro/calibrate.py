@@ -206,7 +206,7 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
     mon = capture.monitor
     offset = (mon[0], mon[1])
     print("Catch popup calibration. Catch a fish by hand so its name popup is on screen")
-    print("when the countdown ends.")
+    print("when the countdown ends. Best with a fish that has a mutation, so the longest text shows.")
     while True:
         if image_path:
             shot = cv2.imread(image_path)
@@ -228,7 +228,8 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
         if k in (ord("r"), ord("R")) and not image_path:
             continue
         break
-    region = _select("Box the popup TEXT: the fish name and its mutations, with a little margin",
+    region = _select("Box ONLY the line naming the fish, mutation words included (e.g. 'Shiny Albino Pike'). "
+                     "Leave out icons, weight and price. Make it wider than this name, as longer ones need room",
                      disp, scale, offset)
     cv2.destroyAllWindows()
     if not region:
@@ -240,7 +241,14 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
     if tesseract_available():
         x, y, w, h = region
         crop = shot[y - offset[1]: y - offset[1] + h, x - offset[0]: x - offset[0] + w]
-        print(f"OCR reads: {ocr_text(crop)!r}")
-        print("If that's garbled, draw the box tighter around the text.")
+        text = ocr_text(crop)
+        print(f"OCR reads: {text!r}")
+        print("If that's garbled or missing the name, calibrate again with a tighter box around just that line.")
+        disp_crop, _ = _fit(crop, 1200, 300)
+        verdict = f"reads {text!r}" if text.strip() else "reads NOTHING, box just the name line"
+        win = _title(f"Saved. OCR {verdict}. Any key to close")
+        cv2.imshow(win, disp_crop)
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()
     else:
         print("Install Tesseract OCR to use the quest stop (see `fisch-macro doctor`).")

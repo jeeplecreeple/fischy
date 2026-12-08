@@ -487,10 +487,19 @@ class SettingsPage(QWidget):
             x.clicked.connect(lambda _=False, i=i: self._remove("rod", i))
             cal = PillButton("Calibrate", "secondary", 26, bold=False)
             cal.clicked.connect(lambda _=False, n=r["name"]: self.calibrate.emit(["--rod", n]))
+            skip = ToggleSwitch(bool(r.get("skip_shake")))
+            skip.setToolTip("Skip shake: don't press shake keys with this rod, just wait for the reel "
+                            "(for rods that need no shaking, e.g. Polaris Serenade)")
+            skip.toggled.connect(lambda on, i=i: self._set_rod(i, "skip_shake", on))
+            skip_l = QLabel("No shake")
+            skip_l.setObjectName("faint")
             box = QWidget()
             bl = QHBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
             bl.setSpacing(6)
+            bl.addWidget(skip_l)
+            bl.addWidget(skip)
+            bl.addSpacing(4)
             bl.addWidget(cal)
             bl.addWidget(x)
             from ..rodcatalog import describe, find
@@ -504,6 +513,15 @@ class SettingsPage(QWidget):
             l.setContentsMargins(14, 10, 14, 4)
             l.setWordWrap(True)
             self.rod_list.addWidget(l)
+
+    def _set_rod(self, i, key, value):
+        rods = self.app.cfg["rod"]
+        if 0 <= i < len(rods):
+            if value:
+                rods[i][key] = value
+            else:
+                rods[i].pop(key, None)
+            self.app.save_soon()
 
     def _remove(self, key, i):
         del self.app.cfg[key][i]

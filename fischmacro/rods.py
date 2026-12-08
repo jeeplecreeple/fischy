@@ -30,7 +30,7 @@ from .config import config_dir
 # [reel] settings a rod profile may override.
 ROD_OVERRIDES = (
     "bar_color", "bar_profile", "bar_tolerance", "bar_max_gap", "fish_color", "fish_max_width", "fish_tolerance", "deadzone", "lookahead",
-    "invert", "catch_min_inside", "fish_coast",
+    "invert", "catch_min_inside", "fish_coast", "skip_shake",
 )
 
 # Bounds for what the tuner may try.

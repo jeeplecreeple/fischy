@@ -258,7 +258,7 @@ def cmd_doctor(args) -> int:
         in_input = "input" in [grp.getgrgid(g).gr_name for g in os.getgroups()]
     except Exception:
         in_input = False
-    print(f"input grp: {'yes (evdev hotkeys work)' if in_input else 'no (evdev hotkeys need it)'}")
+    print(f"input grp: {'yes (hotkeys work in every window)' if in_input else 'NO - hotkeys only work while an X11 window has focus. Fix: sudo usermod -aG input $USER, then log out and in'}")
     try:
         import mss
 

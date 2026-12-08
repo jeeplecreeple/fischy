@@ -259,6 +259,16 @@ class Island(QWidget):
         except Exception:
             self.hotkeys = None
 
+    def _hotkey_note(self) -> str:
+        stop = self.cfg["hotkeys"]["stop"]
+        if not self.cfg["hotkeys"]["enabled"]:
+            return "Hotkeys are off. Stop with the Stop button (open Fischy from your app menu)."
+        if self.hotkeys and self.hotkeys.everywhere:
+            return f"Stop key {stop} works in any window."
+        return (f"Warning: {stop} only works while an X11 window (like this menu) has focus, not in Roblox. "
+                "To fix it, run: sudo usermod -aG input $USER, then log out and back in. "
+                "Until then, stop with the Stop button (open Fischy from your app menu).")
+
     def _start_server(self):
         path = socket_path()
         try:
@@ -406,6 +416,7 @@ class Island(QWidget):
                 return
         self._set_state("starting")
         self.engine.start(self.cfg)
+        self._on_log(self._hotkey_note())
         QTimer.singleShot(650, self.hide_island)
 
     def _set_state(self, state: str):

@@ -232,7 +232,7 @@ class Macro:
 
     def wait_for_bite(self) -> bool:
         sc = self.cfg["shake"]
-        mode = sc["mode"]
+        mode = "none" if self.rod and self.rod.get("skip_shake") else sc["mode"]
         deadline = time.monotonic() + self.bite_timeout
         hits = 0
         last_press = 0.0
