@@ -47,6 +47,64 @@ def fit_fish_tolerance(crop: np.ndarray, fish_rgb, fish_x: int, default: int = 1
     return int(max(4, min(default, near - 1)))
 
 
+def auto_detect_progress(shot: np.ndarray, reel_region, offset=(0, 0)):
+    """Find the catch progress bar: a thin strip just under the reel, white where it is filled and
+    dark where it isn't. Returns (region [x, y, w, h] in screen coordinates, fill [R, G, B]) or None."""
+    rx, ry, rw, rh = (int(v) for v in reel_region)
+    ox, oy = offset
+    y0 = ry - oy + rh
+    y1 = min(shot.shape[0], y0 + max(3 * rh, 30))
+    x0, x1 = max(0, rx - ox), min(shot.shape[1], rx - ox + rw)
+    band = shot[y0:y1, x0:x1].astype(np.int16)
+    if band.size == 0:
+        return None
+    white = band.min(axis=2) >= 170
+    dark = band.max(axis=2) <= 70
+    good_rows = []
+    for y in range(band.shape[0]):
+        ok = white[y] | dark[y]
+        # Longest run of bar pixels in this row, and is it white-then-dark (a filling bar)?
+        best = (0, 0, 0)
+        start = None
+        for x, v in enumerate(list(ok) + [False]):
+            if v and start is None:
+                start = x
+            elif not v and start is not None:
+                if x - start > best[0]:
+                    best = (x - start, start, x)
+                start = None
+        length, a, b = best
+        if length < 0.35 * rw:
+            continue
+        w_run, d_run = white[y, a:b], dark[y, a:b]
+        first_dark = int(np.argmax(d_run)) if d_run.any() else b - a
+        # White only at the start (the filled part), dark after it.
+        if w_run[first_dark:].mean() > 0.05 or (d_run.sum() + w_run.sum()) < 0.9 * (b - a):
+            continue
+        good_rows.append((y, a, b))
+    if not good_rows:
+        return None
+    # The biggest group of consecutive rows: the bar (2-14 px tall).
+    groups, cur = [], [good_rows[0]]
+    for r in good_rows[1:]:
+        if r[0] == cur[-1][0] + 1:
+            cur.append(r)
+        else:
+            groups.append(cur)
+            cur = [r]
+    groups.append(cur)
+    g = max(groups, key=len)
+    if not 2 <= len(g) <= 14:
+        return None
+    gy0, gy1 = g[0][0], g[-1][0] + 1
+    ga = int(np.median([r[1] for r in g]))
+    gb = int(np.median([r[2] for r in g]))
+    whites = band[gy0:gy1, ga:gb][white[gy0:gy1, ga:gb]]
+    fill = [int(c) for c in np.median(whites, axis=0)[::-1]] if whites.size else [235, 235, 235]
+    region = [x0 + ga + ox, y0 + gy0 + oy, gb - ga, gy1 - gy0]
+    return region, fill
+
+
 def _otsu(values: np.ndarray) -> float:
     v = np.sort(values.astype(np.float64))
     best, thr = -1.0, float(v.mean())
@@ -149,37 +207,34 @@ class ReelReading:
         return f"bar {l:.0f}-{r:.0f}  fish {f}  {'IN' if inside else 'out'}"
 
 
-def read_reel(img: np.ndarray, rc: dict) -> ReelReading:
-    h, w = img.shape[:2]
+DEFAULT_BAR = [241, 241, 241]
+DEFAULT_FISH = [67, 75, 91]
 
-    if rc.get("bar_profile"):
-        bar_mask = profile_mask(img, rc["bar_profile"], rc["bar_tolerance"])
-    else:
-        bar_mask = color_mask(img, rc["bar_color"], rc["bar_tolerance"])
-    bar_cols = np.flatnonzero(bar_mask.sum(axis=0) >= max(1, int(h * rc["bar_min_fill"])))
-    bar = None
-    gap_frac = rc["bar_max_gap"]
-    if rc.get("bar_profile"):
-        gap_frac = max(gap_frac, 0.12)  # decorated bars: bridge an icon in the middle of the bar
-    gap = max(2, int(gap_frac * w))
-    groups = _groups(bar_cols, gap)
+
+def _find_bar(img, rc, mask, gap_frac):
+    h, w = img.shape[:2]
+    bar_cols = np.flatnonzero(mask.sum(axis=0) >= max(1, int(h * rc["bar_min_fill"])))
+    groups = _groups(bar_cols, max(2, int(gap_frac * w)))
     if groups:
         g = max(groups, key=lambda g: g[-1] - g[0])
         span = g[-1] - g[0] + 1
         if rc["bar_min_width"] * w <= span <= rc["bar_max_width"] * w:
-            bar = (float(g[0]), float(g[-1]))
+            return (float(g[0]), float(g[-1]))
+    return None
 
-    fish_mask = color_mask(img, rc["fish_color"], rc["fish_tolerance"])
-    fill = fish_mask.sum(axis=0)
+
+def _find_fish(img, rc, color, tol):
+    h, w = img.shape[:2]
+    fill = color_mask(img, color, tol).sum(axis=0)
+    if not fill.any():
+        return None
     # Columns nearly as full as the best one: the marker line, not icons or a patchy background.
     is_fish = fill >= max(1, int(h * rc["fish_min_fill"]), int(0.7 * fill.max()))
-    fish_cols = np.flatnonzero(is_fish)
-    fish = None
     # The fish marker is a narrow line. A wide run of matching columns is background (e.g. a dark
     # track the same colour as the marker), so only narrow runs with non-matching sides count.
     max_w = max(3, int(rc.get("fish_max_width", 0.04) * w))
     best = None
-    for g in _groups(fish_cols, 1):
+    for g in _groups(np.flatnonzero(is_fish), 1):
         if len(g) > max_w:
             continue
         left, right = g[0] - 3, g[-1] + 3
@@ -188,8 +243,30 @@ def read_reel(img: np.ndarray, rc: dict) -> ReelReading:
         score = fill[g].mean()
         if best is None or score > best[0]:
             best = (score, g)
-    if best is not None:
-        fish = float(best[1].mean())
+    return float(best[1].mean()) if best is not None else None
+
+
+def read_reel(img: np.ndarray, rc: dict) -> ReelReading:
+    """Find the player bar and the fish. The calibrated colours come first; if they find nothing,
+    the plain bar colour and then the game's standard white bar / grey fish are tried, so a rod
+    calibrated for a fancy bar (e.g. Serenade) doesn't blind the macro to the normal one."""
+    h, w = img.shape[:2]
+    tol = rc["bar_tolerance"]
+    tries = []
+    if rc.get("bar_profile"):
+        tries.append((profile_mask(img, rc["bar_profile"], tol), max(rc["bar_max_gap"], 0.12)))
+    tries.append((color_mask(img, rc["bar_color"], tol), rc["bar_max_gap"]))
+    if rc.get("standard_fallback", True) and list(rc["bar_color"]) != DEFAULT_BAR:
+        tries.append((color_mask(img, DEFAULT_BAR, 18), rc["bar_max_gap"]))
+    bar = None
+    for mask, gap_frac in tries:
+        bar = _find_bar(img, rc, mask, gap_frac)
+        if bar:
+            break
+
+    fish = _find_fish(img, rc, rc["fish_color"], rc["fish_tolerance"])
+    if fish is None and rc.get("standard_fallback", True) and list(rc["fish_color"]) != DEFAULT_FISH:
+        fish = _find_fish(img, rc, DEFAULT_FISH, 12)
 
     return ReelReading(bar, fish, w)
 

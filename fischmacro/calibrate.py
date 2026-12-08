@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region, save
-from .vision import auto_detect_reel, column_profile, fit_fish_tolerance, progress_fraction, read_reel
+from .vision import auto_detect_progress, auto_detect_reel, column_profile, fit_fish_tolerance, progress_fraction, read_reel
 
 WIN = "fisch-macro calibrate"
 
@@ -147,6 +147,43 @@ def _try_auto(cfg, rod, shot, mon, offset):
     return None
 
 
+def _try_auto_progress(cfg, shot, mon, offset):
+    """Look for the catch progress bar just under the reel. Returns True if found and accepted."""
+    import cv2
+
+    reel_abs = resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon)
+    found = auto_detect_progress(shot, reel_abs, offset)
+    if not found:
+        print("\n   Couldn't find the progress bar by itself, so pick it by hand (or skip).")
+        return False
+    region, fill = found
+    px, py, pw, ph = region
+    x0, y0 = max(0, px - offset[0] - 20), max(0, py - offset[1] - 30)
+    vis = shot[y0: py - offset[1] + ph + 30, x0: px - offset[0] + pw + 20].copy()
+    cv2.rectangle(vis, (px - offset[0] - x0, py - offset[1] - y0),
+                  (px - offset[0] - x0 + pw - 1, py - offset[1] - y0 + ph - 1), (0, 255, 0), 1)
+    h, w = vis.shape[:2]
+    big = cv2.resize(vis, None, fx=min(1600 / max(w, 1), 6.0), fy=min(1600 / max(w, 1), 6.0),
+                     interpolation=cv2.INTER_NEAREST)
+    print(f"\n>> Auto-calibration found the progress bar at {region} (green box)")
+    print("   ENTER/SPACE = use it, M = pick by hand instead")
+    win = _title("Progress bar found (green). ENTER = use it, M = pick by hand")
+    cv2.imshow(win, big)
+    k = cv2.waitKey(0) & 0xFF
+    cv2.destroyWindow(win)
+    cv2.waitKey(1)
+    if k not in (13, 10, 32):
+        return False
+    cfg["progress"].update(enabled=True, region=region, fill_color=fill)
+    pcrop = shot[py - offset[1]: py - offset[1] + ph, px - offset[0]: px - offset[0] + pw]
+    frac = progress_fraction(pcrop, cfg["progress"])
+    print(f"   Progress bar reads {frac:.0%} full on this screenshot.")
+    if frac == 0:
+        print("   Tip: it was empty here, so its left end may be cut short. If catches look wrong,\n"
+              "   calibrate again on a screenshot where the progress bar is partly filled.")
+    return True
+
+
 def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5,
               rod_name: str | None = None):
     import cv2
@@ -212,7 +249,7 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
             colours["fish_tolerance"] = fit_fish_tolerance(crop, colours["fish_color"], x)
         _preview(reel_settings(cfg, rod), crop)
 
-    prog = _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"
+    prog = None if _try_auto_progress(cfg, shot, mon, offset) else _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"
                    "   With it, only real catches are counted. Without it, catches are estimated.",
                    disp, scale, offset)
     if prog:

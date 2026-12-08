@@ -142,6 +142,18 @@ def split_catches(text: str) -> list[str]:
     return out
 
 
+def has_catch(text: str) -> bool:
+    """True if the text has a "caught" in it (the catch popup is showing)."""
+    return any(_is_marker(w) and _similar(re.sub(r"[^a-z]", "", w.lower()), "caught") >= 0.75
+               for w in re.findall(r"\S+", text))
+
+
+def main_catches(text: str) -> list[str]:
+    """Catch lines from the reel itself: the ones before any "Extra!" (rod passive) line."""
+    first = re.split(r"(?i)\bextra\b", text, maxsplit=1)[0]
+    return split_catches(first) if has_catch(first) else []
+
+
 def new_catches(before: list[str], now: list[str]) -> list[str]:
     """Catch lines in `now` that weren't in `before` (same line read twice counts once; two
     identical lines count twice)."""

@@ -15,6 +15,12 @@ from .vision import ReelController, find_shake_buttons, progress_fraction, read_
 from .capture import looks_black  # noqa: E402
 
 
+def _tesseract_ok() -> bool:
+    from .quest import tesseract_available
+
+    return tesseract_available()
+
+
 class StopRequested(Exception):
     pass
 
@@ -52,7 +58,11 @@ class Macro:
         self.progress_region = resolve_region(pc["region"], None, mon) if pc["enabled"] else None
         qc = cfg["quest"]
         self.quest = Quest(cfg["quest_fish"], qc["stop_when"]) if qc["enabled"] else Quest([])
-        self.quest_region = resolve_region(qc["region"], None, mon) if self.quest else None
+        # The catch popup is read when a quest is on, and also just to confirm catches (a reel the
+        # macro scored as an escape is a catch if "You just caught" shows) once its area is set.
+        want_popup = bool(self.quest) or (qc.get("verify_catches", True) and bool(qc["region"])
+                                          and (ocr is not None or _tesseract_ok()))
+        self.quest_region = resolve_region(qc["region"], None, mon) if want_popup and qc["region"] else None
         self.ocr = ocr or ocr_text
         self._popup_seen: list[tuple[str, float]] = []  # catch lines already counted, and when last seen
         self._popup_busy = False  # reeling or reading the popup ourselves: no background reads
@@ -405,7 +415,7 @@ class Macro:
         else:
             self.escaped += 1
             self.log(f"Fish escaped (reel {dur:.1f}s{how}). Escapes so far: {self.escaped}")
-        if self.quest:
+        if self.quest_region:
             self._check_quest(ok)
         self._sleep(self.cfg["general"]["after_catch_delay"])
         self._maybe_rotate_rod()
@@ -452,7 +462,7 @@ class Macro:
     def _poll_popup(self):
         """Between casts, glance at the catch popup now and then: a rod passive (e.g. Polaris
         Serenade) can land a fish at any time, and it counts towards the quest."""
-        if (self._popup_busy or not self.quest or not self.quest_region
+        if (self._popup_busy or not self.quest_region
                 or not self.cfg["quest"].get("watch_always", True)):
             return
         now = time.monotonic()
@@ -482,14 +492,24 @@ class Macro:
                 if ok:
                     self.log("Catch popup: no text read (check quest.region with `fisch-macro test-ocr`)")
                 return
+            from .quest import main_catches
+
             fresh = self._fresh_lines(split_catches(text))
+            # Only a new main line counts, not a passive "Extra!" fish that happened to land now.
+            if fresh and not ok and fresh[0] in main_catches(text):
+                # The game says we caught it: the reel was scored wrong.
+                self.escaped -= 1
+                self.caught += 1
+                self.rod_caught += 1
+                ok = True
+                self.log("The popup says 'You just caught', so that was a catch after all")
             self._record_catches(fresh[:1], ok)
             if len(fresh) > 1:
                 self.log("More than one catch line (rod passive?)")
                 self._record_catches(fresh[1:], True, extra=True)
             # Keep watching a moment: a passive's extra line can show up just after the first.
             end = time.monotonic() + float(self.cfg["quest"].get("watch_seconds", 2.5))
-            while time.monotonic() < end and not self.quest.complete:
+            while time.monotonic() < end and not (self.quest and self.quest.complete):
                 self._sleep(0.4)
                 try:
                     more = self._fresh_lines(split_catches(self.ocr(self.cap.grab(self.quest_region))))
@@ -503,7 +523,7 @@ class Macro:
 
     def _record_catches(self, lines: list[str], ok: bool, extra: bool = False):
         for line in lines:
-            hits = self.quest.record(line)
+            hits = self.quest.record(line) if self.quest else []
             self.log(f"Catch popup: {line!r}")
             if extra:
                 self.caught += 1

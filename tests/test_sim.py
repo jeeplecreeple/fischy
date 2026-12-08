@@ -553,3 +553,69 @@ def test_passive_fish_between_reels_counts():
     assert reason.startswith("quest complete"), reason
     # Read many times while it was up, counted once.
     assert sum("Albino Pike" in s and s.startswith("Catch popup") for s in log_lines) == 1
+
+
+def test_standard_bar_found_with_custom_rod_colours():
+    """Colours calibrated on a custom bar (Polaris Serenade) must not hide the normal white bar."""
+    rc = dict(C.DEFAULTS["reel"], bar_color=[60, 200, 230], fish_color=[1, 23, 40], fish_tolerance=6,
+              bar_profile=[[60, 200, 230]] * 30)
+    img = np.zeros((30, 773, 3), np.uint8)
+    img[:] = BG
+    img[:, 200:380] = (241, 241, 241)
+    img[3:-3, 298:303] = (91, 75, 67)
+    r = read_reel(img, rc)
+    assert r.present and abs(r.bar[0] - 200) <= 1 and abs(r.fish - 300) <= 1
+    assert not read_reel(img, dict(rc, standard_fallback=False)).present
+
+
+def test_progress_bar_auto_detect():
+    from fischmacro.vision import auto_detect_progress, progress_fraction
+
+    shot = np.zeros((300, 900, 3), np.uint8)
+    shot[:] = (90, 70, 60)
+    shot[100:130, 50:850] = BG  # reel
+    shot[150:155, 200:700] = (20, 20, 25)  # empty part
+    shot[150:155, 200:330] = (240, 240, 240)  # filled part
+    found = auto_detect_progress(shot, [1050, 1100, 800, 30], offset=(1000, 1000))
+    assert found, "progress bar not found"
+    (x, y, w, h), fill = found
+    assert abs(x - 1200) <= 1 and abs(y - 1150) <= 1 and abs(w - 500) <= 2 and h == 5
+    crop = shot[y - 1000: y - 1000 + h, x - 1000: x - 1000 + w]
+    assert abs(progress_fraction(crop, {"fill_color": fill, "tolerance": 40}) - 0.26) < 0.02
+
+
+def test_popup_turns_a_wrong_escape_into_a_catch():
+    """No quest, but the popup area is set: a reel scored as an escape that the game says was
+    caught is counted as a catch. A passive "Extra!" line alone is not."""
+    game = FakeGame(random.Random(5))
+    names = ["Trout", "Pike", "Carp", "Bass", "Perch", "Salmon", "Eel", "Cod"]
+
+    def ocr(_img):
+        # Each reel ends with a different fish; one popup also gets a passive "Extra!" line.
+        if game.state == "idle" and game.result and game.result[-1][0] is False:
+            k = len(game.result)
+            text = f"You just caught a {names[k % len(names)]} at {k}kg! (1/8)"
+            return text + (" Extra! You just caught a Goldfish at 9kg!" if k == 2 else "")
+        return ""
+
+    cfg = _cfg(reel__invert=True, general__max_minutes=0.12, general__target_fish=0,
+               quest__region=[100, 100, 300, 40], quest__read_delay=0.01, quest__read_tries=1,
+               quest__watch_seconds=0.1, quest__watch_always=False)
+    log_lines = []
+    import tempfile
+
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append,
+              tuning_path=Path(tempfile.mkdtemp()) / "t.toml", ocr=ocr)
+    m.run()
+    reels = len(game.result)
+    assert reels >= 2 and m.escaped == 0, (m.caught, m.escaped, log_lines)
+    assert m.caught == reels + 1, (m.caught, reels, log_lines)  # + the Extra fish
+    assert any("catch after all" in s for s in log_lines)
+
+
+def test_main_catch_ignores_passive_line():
+    from fischmacro.quest import main_catches
+
+    assert main_catches("You just caught a Pike at 2kg! (1/8) Extra! You just caught a Eel at 1kg!") == \
+        ["a Pike at 2kg!"]
+    assert main_catches("Extra! You just caught a Eel at 1kg!") == []
