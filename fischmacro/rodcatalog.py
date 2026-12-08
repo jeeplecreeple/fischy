@@ -118,16 +118,65 @@ def _list_page(opener, api, timeout) -> tuple[str, list[dict]]:
     raise RuntimeError("; ".join(errors))
 
 
-def _category_rods(opener, api, timeout) -> list[str]:
+def _query_all(opener, api, params: dict, key: str, timeout) -> list[dict]:
+    """Run a list query and follow `continue` until every result is in."""
+    out, cont = [], {}
+    for _ in range(20):
+        data = _api(opener, api, {"action": "query", **params, **cont}, timeout)
+        out += data.get("query", {}).get(key, [])
+        if "continue" not in data:
+            break
+        cont = {k: v for k, v in data["continue"].items()}
+    return out
+
+
+def _category_rods(opener, api, timeout, extra_categories=()) -> list[str]:
     names = []
-    for cat in CATEGORIES:
+    for cat in list(CATEGORIES) + [c for c in extra_categories if c not in CATEGORIES]:
         try:
-            data = _api(opener, api, {"action": "query", "list": "categorymembers", "cmtitle": cat,
-                                      "cmlimit": 500, "cmnamespace": 0}, timeout)
-            names += [m["title"] for m in data.get("query", {}).get("categorymembers", [])]
+            members = _query_all(opener, api, {"list": "categorymembers", "cmtitle": cat, "cmlimit": 500,
+                                               "cmnamespace": 0}, "categorymembers", timeout)
+            names += [m["title"] for m in members]
         except Exception:
             continue
     return names
+
+
+def _infobox_and_categories(opener, api, sample: list[str], timeout) -> tuple[str | None, list[str]]:
+    """Look at a few known rod pages: which template is their infobox, and which rod-ish
+    categories are they in. Every page using that template is a rod, whatever it's called."""
+    try:
+        data = _api(opener, api, {"action": "query", "prop": "revisions|categories", "rvprop": "content",
+                                  "rvslots": "main", "titles": "|".join(sample[:5]), "redirects": 1,
+                                  "cllimit": 50, "formatversion": 2}, timeout)
+    except Exception:
+        return None, []
+    counts: dict[str, int] = {}
+    cats: set[str] = set()
+    for pg in data.get("query", {}).get("pages", []):
+        for c in pg.get("categories", []):
+            if re.search(r"\brods?\b", c["title"], re.I):
+                cats.add(c["title"])
+        revs = pg.get("revisions") or []
+        if not revs:
+            continue
+        rev = revs[0]
+        text = rev.get("slots", {}).get("main", {}).get("content") or rev.get("content") or ""
+        name = infobox_template_name(text)
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    best = max(counts, key=counts.get) if counts else None
+    return best, sorted(cats)
+
+
+def _template_users(opener, api, template: str, timeout) -> list[str]:
+    title = template if template.lower().startswith("template:") else "Template:" + template
+    try:
+        pages = _query_all(opener, api, {"list": "embeddedin", "eititle": title, "einamespace": 0,
+                                         "eilimit": 500}, "embeddedin", timeout)
+    except Exception:
+        return []
+    return [p["title"] for p in pages]
 
 
 def fetch_catalog(timeout: float = 20.0, opener=None, progress=None, per_page_delay: float = 0.15) -> dict:
@@ -145,12 +194,20 @@ def fetch_catalog(timeout: float = 20.0, opener=None, progress=None, per_page_de
         except Exception as e:
             errors.append(f"{label}: {e}")
             continue
+        # The overview tables don't list every rod (event and limited rods are often missing),
+        # so also take every page that uses the rod infobox, and every page in the rod categories.
         by_name = {_norm(r["name"]): r for r in rods}
-        for title in _category_rods(opener, api, timeout):
-            by_name.setdefault(_norm(title), {"name": title})
+        say(0, 0, "Finding every rod page")
+        template, cats = _infobox_and_categories(opener, api, [r["name"] for r in rods], timeout)
+        found = (_template_users(opener, api, template, timeout) if template else []) \
+            + _category_rods(opener, api, timeout, cats)
+        for title in found:
+            if not _skip_title(title):
+                by_name.setdefault(_norm(title), {"name": title})
         rods = list(by_name.values())
         pages_read = _fill_from_rod_pages(opener, api, rods, timeout, say, per_page_delay)
         out = {"source": label, "page": page, "fetched": time.strftime("%Y-%m-%d"),
+               "infobox": template,
                "rod_pages_read": pages_read, "rods": sorted(rods, key=lambda r: r["name"].lower())}
         save_catalog(out)
         return out
@@ -336,47 +393,71 @@ def _clean_wikitext(v: str) -> str:
     return " ".join(v.split())
 
 
+def _skip_title(title: str) -> bool:
+    """Overview and list pages that sit in rod categories but aren't a rod."""
+    return _norm(title) in {_norm(p) for p in PAGES} or bool(
+        re.search(r"(^|\s)(list|tier|guide|enchant|skin|bobber)s?(\s|$)|/", title, re.I))
+
+
+def infobox_template_name(text: str) -> str | None:
+    """Name of the first template with several named parameters (the page's infobox)."""
+    i = 0
+    while True:
+        start = (text or "").find("{{", i)
+        if start < 0:
+            return None
+        m = re.match(r"\{\{\s*([^|{}]+?)\s*(\||\}\})", text[start:])
+        if m and len(_parse_template_at(text, start)) >= 3:
+            return m.group(1).replace("_", " ").strip()
+        i = start + 2
+
+
+def _parse_template_at(text: str, start: int) -> dict[str, str]:
+    """Named parameters of the template that opens at text[start] ("{{")."""
+    depth, j, parts, cur = 0, start, [], []
+    while j < len(text):
+        two = text[j:j + 2]
+        if two in ("{{", "[["):
+            depth += 1
+            cur.append(two)
+            j += 2
+            continue
+        if two in ("}}", "]]"):
+            depth -= 1
+            if depth == 0:
+                break
+            cur.append(two)
+            j += 2
+            continue
+        if text[j] == "|" and depth == 1:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(text[j])
+        j += 1
+    parts.append("".join(cur))
+    params = {}
+    for part in parts[1:]:
+        if "=" in part:
+            k, v = part.split("=", 1)
+            params[k.strip().lower()] = v.strip()
+    return params
+
+
 def _template_params(text: str) -> dict[str, str]:
-    """Named parameters of the first template that has several of them (the infobox)."""
+    """Named parameters of the page's infobox: the first template with several of them."""
     best: dict[str, str] = {}
     i = 0
     while True:
         start = text.find("{{", i)
         if start < 0:
-            break
-        depth, j, parts, cur = 0, start, [], []
-        while j < len(text):
-            two = text[j:j + 2]
-            if two in ("{{", "[["):
-                depth += 1
-                cur.append(two)
-                j += 2
-                continue
-            if two in ("}}", "]]"):
-                depth -= 1
-                if depth == 0:
-                    break
-                cur.append(two)
-                j += 2
-                continue
-            if text[j] == "|" and depth == 1:
-                parts.append("".join(cur))
-                cur = []
-            else:
-                cur.append(text[j])
-            j += 1
-        parts.append("".join(cur))
-        params = {}
-        for part in parts[1:]:
-            if "=" in part:
-                k, v = part.split("=", 1)
-                params[k.strip().lower()] = v.strip()
+            return best
+        params = _parse_template_at(text, start)
+        if len(params) >= 4:
+            return params
         if len(params) > len(best):
             best = params
         i = start + 2
-        if len(best) >= 4:
-            break
-    return best
 
 
 def _stats_from_pairs(pairs) -> dict:

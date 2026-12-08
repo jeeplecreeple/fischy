@@ -172,3 +172,58 @@ def test_fetch_reads_every_rod_page():
     batch = [q for q in seen if q.get("prop") == "revisions"]
     assert len(batch) == 1 and len(batch[0]["titles"].split("|")) == 6  # one request for all pages
     assert steps[-1] == (6, 6)
+
+
+def test_finds_rods_missing_from_the_overview_tables():
+    """Rods that only have their own page (e.g. event rods) come from the infobox's users and the
+    rod categories the known rods are in."""
+    from urllib.parse import parse_qs, urlparse
+
+    overview = ("<table><tr><th>Name</th><th>Luck</th><th>Lure</th><th>Control</th></tr>"
+                + "".join(f"<tr><td>{n}</td><td>1</td><td>1</td><td>0</td></tr>"
+                          for n in ("Lucky Rod", "Fast Rod", "Long Rod", "Steady Rod", "Rapid Rod"))
+                + "</table>")
+    pages_src = {t: LUCKY_WIKITEXT.replace("Lucky Rod", t) for t in
+                 ("Lucky Rod", "Fast Rod", "Long Rod", "Steady Rod", "Rapid Rod", "Rod of Serenades",
+                  "Serenade of the Sirens", "Harvest Scythe")}
+    seen = []
+
+    def opener(url, timeout):
+        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        seen.append(q)
+        if q["action"] == "parse" and q["page"] == "Fishing_Rods":
+            return json.dumps({"parse": {"text": overview}})
+        if q.get("prop") == "revisions|categories":
+            return json.dumps({"query": {"pages": [
+                {"title": t, "revisions": [{"slots": {"main": {"content": pages_src[t]}}}],
+                 "categories": [{"title": "Category:Rods"}, {"title": "Category:Event Rods"},
+                                {"title": "Category:Moosewood"}]}
+                for t in q["titles"].split("|")]}})
+        if q.get("list") == "embeddedin":
+            assert q["eititle"] == "Template:Rod Infobox"
+            if "eicontinue" not in q:  # two pages of results
+                return json.dumps({"query": {"embeddedin": [{"title": "Lucky Rod"}, {"title": "Rod of Serenades"}]},
+                                   "continue": {"eicontinue": "x", "continue": "-||"}})
+            return json.dumps({"query": {"embeddedin": [{"title": "Serenade of the Sirens"}]}})
+        if q.get("list") == "categorymembers":
+            if q["cmtitle"] == "Category:Event Rods":
+                return json.dumps({"query": {"categorymembers": [{"title": "Harvest Scythe"},
+                                                                 {"title": "Rod Tier List"}]}})
+            return json.dumps({"query": {"categorymembers": []}})
+        if q.get("prop") == "revisions":
+            return json.dumps({"query": {"pages": [
+                {"title": t, "revisions": [{"slots": {"main": {"content": pages_src.get(t, "")}}}]}
+                for t in q["titles"].split("|")]}})
+        return json.dumps({"parse": {"text": "<p>stub</p>"}})
+
+    try:
+        data = R.fetch_catalog(opener=opener, per_page_delay=0)
+    finally:
+        R.cache_path().unlink(missing_ok=True)
+    names = {r["name"] for r in data["rods"]}
+    assert {"Rod of Serenades", "Serenade of the Sirens", "Harvest Scythe"} <= names
+    assert "Rod Tier List" not in names and len(names) == 8
+    assert data["infobox"] == "Rod Infobox"
+    serenade = next(r for r in data["rods"] if r["name"] == "Rod of Serenades")
+    assert serenade["luck"] == 177  # its own page was read for stats
+    assert not any(q.get("cmtitle") == "Category:Moosewood" for q in seen)  # only rod categories
