@@ -79,6 +79,15 @@ if ! "$VPIP" install --quiet "evdev>=1.6"; then
   warn "  $(distro_hint 'gcc python3-dev linux-libc-dev' 'gcc python3-devel kernel-headers' 'base-devel linux-api-headers')"
 fi
 
+if [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+  PORTAL="$("$APP_DIR/venv/bin/python" -c 'from fischmacro.portal import status; print(status())' 2>/dev/null || true)"
+  case "$PORTAL" in
+    OK*) ;;
+    *) warn "Screen capture on GNOME/KDE Wayland uses screen sharing, which isn't ready yet:"
+       warn "  $PORTAL" ;;
+  esac
+fi
+
 mkdir -p "$BIN_DIR"
 ln -sf "$APP_DIR/venv/bin/fisch-macro" "$BIN_DIR/fisch-macro"
 ln -sf "$APP_DIR/venv/bin/fischy" "$BIN_DIR/fischy"

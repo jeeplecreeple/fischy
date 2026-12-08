@@ -149,14 +149,17 @@ The app runs its window through XWayland when it can, because Wayland doesn't le
 | X11 | mss | X11 (XTest) or uinput |
 | Wayland + Roblox/Sober as an XWayland window | mss | uinput |
 | Wayland (Sway, Hyprland, other wlroots) | grim (slower) | uinput |
-| GNOME / KDE Wayland + native Wayland Sober | ✗ (see below) | uinput |
+| GNOME / KDE Wayland | portal (screen sharing) | uinput |
 
-Run `fisch-macro test-capture` and open `~/fisch-macro-capture.png`. If the Roblox window is black, the capture can't see it. The fix is to run Sober through XWayland:
+On GNOME and KDE Wayland, ordinary screen grabs only see black, so Fischy uses the desktop's own screen sharing. The first time you start fishing, your desktop asks which screen to share: pick the one Roblox is on. Fischy remembers the choice, so it only asks again if you revoke it. A screen-sharing icon shows in the top bar while it runs.
+
+This needs PyGObject, GStreamer and GStreamer's PipeWire plugin, which most GNOME and KDE installs already have. **More → Check setup** (or `fisch-macro doctor`) says on the `portal:` line whether anything is missing and the command to install it, e.g. on Ubuntu/Debian:
 
 ```bash
-flatpak override --user --nosocket=wayland --socket=x11 org.vinegarhq.Sober
-# undo later with: flatpak override --user --reset org.vinegarhq.Sober
+sudo apt install python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-pipewire
 ```
+
+Run `fisch-macro test-capture` and open `~/fisch-macro-capture.png` to check what the macro sees. `backend.capture` in the config forces one method (`mss`, `grim` or `portal`).
 
 On multi-monitor Wayland setups, `click` shake mode can put clicks in the wrong place. The default `navigation` mode only uses keys and the current pointer position, so it isn't affected.
 
