@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fisch-macro"
-version = "1.6.0"
+version = "1.7.0"
 description = "Screen-reading auto-fisher for Roblox Fisch on Linux (X11 + Wayland / Sober)"
 readme = "README.md"
 requires-python = ">=3.10"
