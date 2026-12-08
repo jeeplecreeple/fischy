@@ -379,3 +379,41 @@ if __name__ == "__main__":
             t = time.monotonic()
             fn()
             print(f"PASS {name} ({time.monotonic() - t:.1f}s)")
+
+
+def test_stops_when_capture_is_black():
+    game = FakeGame(random.Random(5))
+    game.grab_monitor = lambda: np.zeros((50, 50, 3), np.uint8)
+    taps = []
+    game.key_tap = lambda name, hold=0.0: taps.append(name)
+    m, reason, _ = _run_macro(_cfg(), game)
+    assert reason == "the screen capture is black" and taps == []
+
+
+def test_no_input_while_other_window_focused():
+    game = FakeGame(random.Random(6))
+    taps = []
+    real_tap = game.key_tap
+
+    class Focus:
+        state = False  # another app has focus
+
+        def game_focused(self):
+            return self.state
+
+    focus = Focus()
+
+    def tap(name, hold=0.0):
+        assert focus.state is not False, "typed into another app"
+        taps.append(name)
+        real_tap(name, hold)
+
+    game.key_tap = tap
+    import threading
+    threading.Timer(0.6, lambda: setattr(focus, "state", True)).start()  # user clicks back into Roblox
+    cfg = _cfg(general__target_fish=1)
+    log_lines = []
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append)
+    m.focus = focus
+    assert m.run() == "target reached" and taps
+    assert any("isn't the focused window" in s for s in log_lines)

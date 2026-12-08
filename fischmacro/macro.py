@@ -12,6 +12,9 @@ from .rods import AutoTuner, find_rod, load_tuning, reel_settings, rod_key, save
 from .vision import ReelController, find_shake_buttons, progress_fraction, read_reel
 
 
+from .capture import looks_black  # noqa: E402
+
+
 class StopRequested(Exception):
     pass
 
@@ -35,6 +38,13 @@ class Macro:
         self.inp = inp
         self.ctl = control
         self.log = log
+        self.focus = None
+        if cfg["general"].get("only_when_focused", True):
+            from .focus import open_focus_watch
+
+            self.focus = open_focus_watch()
+        self._next_focus_check = 0.0
+        self.black_streak = 0
         mon = capture.monitor
         self.shake_region = resolve_region(cfg["shake"]["region"], DEFAULT_SHAKE_FRACTION, mon)
         self.reel_region = resolve_region(cfg["reel"]["region"], DEFAULT_REEL_FRACTION, mon)
@@ -126,6 +136,8 @@ class Macro:
         self.ctl.poll()
         if self.ctl.stop:
             raise StopRequested
+        if self._wait_for_focus():
+            return True
         if not self.ctl.paused:
             return False
         self._release_all()
@@ -138,6 +150,37 @@ class Macro:
                 raise StopRequested
         self.started += time.monotonic() - paused_at  # don't count paused time
         self.log("Resumed")
+        return True
+
+    def _game_unfocused(self) -> bool:
+        """True only when we can tell another window has focus (unknown counts as focused)."""
+        if self.focus is None:
+            return False
+        now = time.monotonic()
+        if now < self._next_focus_check:
+            return self._unfocused
+        self._next_focus_check = now + 0.25
+        self._unfocused = self.focus.game_focused() is False
+        return self._unfocused
+
+    _unfocused = False
+
+    def _wait_for_focus(self) -> bool:
+        """Hold off all input while another app has focus, so keys never land in it."""
+        if not self._game_unfocused():
+            return False
+        if self.holding:
+            self.inp.mouse_up()  # no key taps here: they would go to the other app
+            self.holding = False
+        self.log("Roblox isn't the focused window, so input is paused. Click back into Roblox to continue.")
+        paused_at = time.monotonic()
+        while self._game_unfocused():
+            time.sleep(0.1)
+            self.ctl.poll()
+            if self.ctl.stop:
+                raise StopRequested
+        self.started += time.monotonic() - paused_at
+        self.log("Roblox focused again, continuing")
         return True
 
     def _sleep(self, seconds: float):
@@ -308,6 +351,11 @@ class Macro:
                 if self.quest.complete:
                     reason = "quest complete: " + self.quest.progress()
                     break
+                if self.black_streak >= 3:
+                    reason = "the screen capture is black"
+                    self.log("The capture only sees black, so the game isn't visible to the macro. "
+                             "Run More → Check setup.")
+                    break
                 if self.fail_streak >= int(g["max_failed_casts"]):
                     reason = f"{self.fail_streak} casts in a row without a bite"
                     self.log("Too many casts with no reel detected. Check `fisch-macro test-capture`"
@@ -322,6 +370,12 @@ class Macro:
         return reason
 
     def cycle(self):
+        if looks_black(self.cap.grab_monitor()):
+            self.black_streak += 1
+            self.log("Screen capture is black, not casting")
+            self._sleep(1)
+            return
+        self.black_streak = 0
         if not self._reel_reading().present:
             self.cast()
             if not self.wait_for_bite():
