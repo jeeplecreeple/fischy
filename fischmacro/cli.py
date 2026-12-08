@@ -394,6 +394,25 @@ def cmd_rods(args) -> int:
     return 0
 
 
+# -------------------------------------------------------------------------- gui
+def cmd_gui(args) -> int:
+    try:
+        from .gui.app import main as gui_main
+    except ImportError as e:
+        return _die(f"the app needs PySide6 ({e}). Re-run the installer, or: pip install PySide6-Essentials")
+    return gui_main(getattr(args, "config", None), start_hidden=getattr(args, "hidden", False))
+
+
+def cmd_menu(args) -> int:
+    from .gui.app import send_to_running_gui
+
+    if send_to_running_gui(args.action):
+        return 0
+    if args.action == "hide":
+        return 0
+    return cmd_gui(args)
+
+
 # ----------------------------------------------------------------------- update
 INSTALL_URL = "https://raw.githubusercontent.com/jeeplecreeple/fischy/main/install.sh"
 ARCHIVE_URL = "https://github.com/jeeplecreeple/fischy/archive/refs/heads/{branch}.tar.gz"
@@ -451,7 +470,16 @@ def main(argv=None) -> int:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
 
-    r = sub.add_parser("run", parents=[common], help="start fishing")
+    g = sub.add_parser("gui", parents=[common], help="open the Fischy app (the default)")
+    g.add_argument("--hidden", action="store_true", help="start with the menu hidden (press F6)")
+    g.set_defaults(fn=cmd_gui)
+
+    g = sub.add_parser("menu", parents=[common], help="show/hide the app's menu (bind to a desktop shortcut)")
+    g.add_argument("action", nargs="?", default="toggle", choices=["toggle", "show", "hide"])
+    g.add_argument("--hidden", action="store_true", help=argparse.SUPPRESS)
+    g.set_defaults(fn=cmd_menu)
+
+    r = sub.add_parser("run", parents=[common], help="start fishing without the app (terminal only)")
     r.add_argument("-n", "--target", type=int, help="stop after N fish (0 = no limit)")
     r.add_argument("-m", "--minutes", type=float, help="stop after M minutes")
     r.add_argument("--shake", choices=["navigation", "click", "none"])
@@ -521,6 +549,5 @@ def main(argv=None) -> int:
 
     args = p.parse_args(argv)
     if not getattr(args, "fn", None):
-        p.print_help()
-        return 0
+        return cmd_gui(args)  # no command: open the app
     return args.fn(args)

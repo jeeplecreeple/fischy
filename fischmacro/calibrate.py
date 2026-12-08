@@ -11,6 +11,11 @@ from .vision import progress_fraction, read_reel
 WIN = "fisch-macro calibrate"
 
 
+def _title(text: str) -> str:
+    """Window title carrying the instructions, so they show without a terminal (e.g. from the app)."""
+    return "Fischy: " + " ".join(text.split())[:150]
+
+
 def _countdown(seconds: int, msg: str):
     for i in range(seconds, 0, -1):
         print(f"  {msg} - screenshot in {i}...", flush=True)
@@ -29,8 +34,9 @@ def _select(title: str, img, scale: float, offset):
     import cv2
 
     print(f"\n>> {title}\n   Drag a box, then press ENTER/SPACE. Press C to keep the current setting.")
-    x, y, w, h = cv2.selectROI(WIN, img, showCrosshair=False, fromCenter=False)
-    cv2.destroyWindow(WIN)
+    win = _title(title + "  |  drag a box, then ENTER (C = skip)")
+    x, y, w, h = cv2.selectROI(win, img, showCrosshair=False, fromCenter=False)
+    cv2.destroyWindow(win)
     cv2.waitKey(1)
     if w < 3 or h < 3:
         return None
@@ -53,11 +59,12 @@ def _pick_color(title: str, crop):
             clicked.append((int(x / fx), int(y / fy)))
 
     print(f"\n>> {title}\n   Click on it. Press C to keep the current colour.")
-    cv2.namedWindow(WIN)
-    cv2.setMouseCallback(WIN, cb)
+    win = _title(title + "  |  click it (C = keep current)")
+    cv2.namedWindow(win)
+    cv2.setMouseCallback(win, cb)
     color = None
     while True:
-        cv2.imshow(WIN, big)
+        cv2.imshow(win, big)
         k = cv2.waitKey(30) & 0xFF
         if clicked:
             x, y = clicked[0]
@@ -67,7 +74,7 @@ def _pick_color(title: str, crop):
             break
         if k in (27, ord("c"), ord("C")):
             break
-    cv2.destroyWindow(WIN)
+    cv2.destroyWindow(win)
     cv2.waitKey(1)
     return color
 
@@ -87,9 +94,10 @@ def _preview(rc, crop):
     big = cv2.resize(vis, None, fx=min(1600 / w, 8.0), fy=max(1.0, 220 / h), interpolation=cv2.INTER_NEAREST)
     print(f"\n   Detection on your screenshot: {reading.describe()}")
     print("   (green box = your bar, red line = fish). Press any key to continue.")
-    cv2.imshow(WIN, big)
+    win = _title(f"Detected: {reading.describe()}  |  green = your bar, red = fish. Any key to continue")
+    cv2.imshow(win, big)
     cv2.waitKey(0)
-    cv2.destroyWindow(WIN)
+    cv2.destroyWindow(win)
     cv2.waitKey(1)
     return reading
 
@@ -121,9 +129,10 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
             shot = capture.grab_monitor()
         disp, scale = _fit(shot)
         print("\n>> Is the reel bar visible? SPACE/ENTER = use this screenshot, R = retake, Q = quit")
-        cv2.imshow(WIN, disp)
+        win = _title("Use this screenshot? SPACE = yes, R = retake, Q = quit")
+        cv2.imshow(win, disp)
         k = cv2.waitKey(0) & 0xFF
-        cv2.destroyWindow(WIN)
+        cv2.destroyWindow(win)
         cv2.waitKey(1)
         if k in (ord("q"), ord("Q"), 27):
             print("Cancelled, nothing saved.")
@@ -200,9 +209,10 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
             shot = capture.grab_monitor()
         disp, scale = _fit(shot)
         print("\n>> Is the popup with the fish name visible? SPACE/ENTER = use it, R = retake, Q = quit")
-        cv2.imshow(WIN, disp)
+        win = _title("Use this screenshot? SPACE = yes, R = retake, Q = quit")
+        cv2.imshow(win, disp)
         k = cv2.waitKey(0) & 0xFF
-        cv2.destroyWindow(WIN)
+        cv2.destroyWindow(win)
         cv2.waitKey(1)
         if k in (ord("q"), ord("Q"), 27):
             print("Cancelled, nothing saved.")

@@ -366,6 +366,7 @@ def test_config_roundtrip(tmp_path=None):
     cfg["rod"] = [{"name": "Rapid Rod", "key": "2", "fish_color": [1, 2, 3]}]
     cfg["rods"]["active"] = "Rapid Rod"
     cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "sub_mutations": [], "count": 2}]
+    cfg["rod"].append({"name": "Plain", "key": "3"})  # short entries are the ones tomli_w inlines
     C.save(cfg, p)
     loaded, _ = C.load(p)
     assert loaded == cfg

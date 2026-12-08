@@ -45,6 +45,7 @@ DEFAULTS: dict = {
         "enabled": True,
         "pause": "F7",
         "stop": "F8",
+        "menu": "F6",
     },
     "cast": {
         "hold_seconds": 0.9,
@@ -206,8 +207,13 @@ def dumps(cfg: dict) -> str:
     for name, items in arrays.items():
         if c := COMMENTS.get(name):
             out.append(f"# {c}")
-        out.append(tomli_w.dumps({name: items}).strip())
-        out.append("")
+        # Always write [[name]] blocks: tomli_w may pick an inline array, which TOML would
+        # then put inside the previous [table].
+        for item in items:
+            out.append(f"[[{name}]]")
+            for k, v in item.items():
+                out.append(tomli_w.dumps({k: v}).strip())
+            out.append("")
     return "\n".join(out)
 
 
@@ -286,7 +292,7 @@ def validate(cfg: dict) -> list[str]:
         errors.append(f"rods.active is {active!r} but there is no [[rod]] with that name")
     if (cfg["rods"]["switch_after_catches"] or cfg["rods"]["switch_after_minutes"]) and len(names) < 2:
         errors.append("rod switching is on but fewer than two [[rod]] blocks are set up")
-    for name in ("pause", "stop"):
+    for name in ("pause", "stop", "menu"):
         try:
             key_code(cfg["hotkeys"][name])
         except ValueError as e:

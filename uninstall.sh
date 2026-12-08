@@ -7,7 +7,9 @@ if [ -t 0 ]; then TTY=/dev/stdin; elif (exec </dev/tty) 2>/dev/null; then TTY=/d
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fisch-macro"
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fisch-macro"
 
-rm -f "$HOME/.local/bin/fisch-macro"
+rm -f "$HOME/.local/bin/fisch-macro" "$HOME/.local/bin/fischy"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+rm -f "$DATA_HOME/applications/fischy.desktop" "$DATA_HOME/icons/hicolor/scalable/apps/fischy.svg"
 rm -rf "$APP_DIR"
 echo "Removed program files."
 
