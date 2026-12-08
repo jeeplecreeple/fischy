@@ -342,7 +342,8 @@ def test_quest_stops_the_run():
     game = FakeGame(random.Random(8))
     popups = iter(["Mossy Bass", "Albino Pike", "Pike", "Shiny Albino Pike"] + ["Trout"] * 20)
     cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
-               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=0)
+               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=0,
+               quest__watch_always=False)
     cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
     assert not C.validate(cfg)
     log_lines = []
@@ -489,7 +490,8 @@ def test_passive_extra_fish_counts_for_the_quest():
     both = first + " Extra! You just caught a Albino Pike at 4kg!"
     reads = iter([first, first, both, both] + ["You just caught a Trout at 1kg!"] * 50)
     cfg = _cfg(general__target_fish=0, quest__enabled=True, quest__region=[100, 100, 300, 40],
-               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=2)
+               quest__read_delay=0.01, quest__read_tries=1, quest__watch_seconds=2,
+               quest__watch_always=False)
     cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 2}]
     log_lines = []
     import tempfile
@@ -525,3 +527,29 @@ def test_catch_text_reads_in_a_big_box():
     lines = split_catches(ocr_text(img))
     assert len(lines) == 2, lines
     assert "Frilled" in lines[0] and "Pike" in lines[1]
+
+
+def test_passive_fish_between_reels_counts():
+    """A passive catch can pop up at any time, e.g. while waiting for a bite."""
+    game = FakeGame(random.Random(10))
+    t0 = time.monotonic()
+
+    def ocr(_img):
+        # A passive Albino Pike shows up ~0.3 s in and stays up for 3 s; reel catches are Trout.
+        if 0.3 <= time.monotonic() - t0 <= 3.3:
+            return "Extra! You just caught a Albino Pike at 4kg!"
+        return "You just caught a Trout at 1kg!"
+
+    cfg = _cfg(general__target_fish=0, general__max_minutes=0.15, quest__enabled=True,
+               quest__region=[100, 100, 300, 40], quest__read_delay=0.01, quest__read_tries=1,
+               quest__watch_seconds=0.2, quest__poll_seconds=0.2)
+    cfg["quest_fish"] = [{"name": "Pike", "mutations": ["Albino"], "count": 1}]
+    log_lines = []
+    import tempfile
+
+    m = Macro(cfg, game, game, Control(Path("/tmp/fisch-test.ctl")), log_lines.append,
+              tuning_path=Path(tempfile.mkdtemp()) / "t.toml", ocr=ocr)
+    reason = m.run()
+    assert reason.startswith("quest complete"), reason
+    # Read many times while it was up, counted once.
+    assert sum("Albino Pike" in s and s.startswith("Catch popup") for s in log_lines) == 1

@@ -54,6 +54,9 @@ class Macro:
         self.quest = Quest(cfg["quest_fish"], qc["stop_when"]) if qc["enabled"] else Quest([])
         self.quest_region = resolve_region(qc["region"], None, mon) if self.quest else None
         self.ocr = ocr or ocr_text
+        self._popup_seen: list[tuple[str, float]] = []  # catch lines already counted, and when last seen
+        self._popup_busy = False  # reeling or reading the popup ourselves: no background reads
+        self._next_popup_poll = 0.0
 
         self.caught = 0
         self.escaped = 0
@@ -138,6 +141,7 @@ class Macro:
             raise StopRequested
         if self._wait_for_focus():
             return True
+        self._poll_popup()
         if not self.ctl.paused:
             return False
         self._release_all()
@@ -384,7 +388,11 @@ class Macro:
                 self.log(f"No bite within {self.bite_timeout:.0f}s, recasting")
                 return
         self.fail_streak = 0
-        ok, dur = self.reel()
+        self._popup_busy = True
+        try:
+            ok, dur = self.reel()
+        finally:
+            self._popup_busy = False
         if dur >= 0.5:
             self._tune(self.last_inside_ratio)
         how = "" if self.progress_region else f", fish in bar {self.last_inside_ratio:.0%}"
@@ -418,34 +426,80 @@ class Macro:
                 break
         return text
 
-    def _check_quest(self, ok: bool):
-        from .quest import new_catches, split_catches
+    def _fresh_lines(self, lines: list[str]) -> list[str]:
+        """The catch lines not counted yet. A popup stays up a few seconds and is read several
+        times, so a line seen within the last few seconds is the same catch."""
+        from .quest import _similar
 
-        text = self._read_popup()
-        if not text:
-            if ok:
-                self.log("Catch popup: no text read (check quest.region with `fisch-macro test-ocr`)")
+        now = time.monotonic()
+        keep = float(self.cfg["quest"].get("same_popup_seconds", 6.0))
+        self._popup_seen = [(t, ts) for t, ts in self._popup_seen if now - ts < keep]
+        fresh = []
+        used = set()
+        for line in lines:
+            key = line.lower()
+            hit = next((n for n, (t, _ts) in enumerate(self._popup_seen)
+                        if n not in used and _similar(t, key) >= 0.85), None)
+            if hit is None:
+                fresh.append(line)
+                self._popup_seen.append((key, now))
+                used.add(len(self._popup_seen) - 1)
+            else:
+                used.add(hit)
+                self._popup_seen[hit] = (self._popup_seen[hit][0], now)
+        return fresh
+
+    def _poll_popup(self):
+        """Between casts, glance at the catch popup now and then: a rod passive (e.g. Polaris
+        Serenade) can land a fish at any time, and it counts towards the quest."""
+        if (self._popup_busy or not self.quest or not self.quest_region
+                or not self.cfg["quest"].get("watch_always", True)):
             return
-        seen = split_catches(text)
-        self._record_catches(seen[:1], ok)
-        if len(seen) > 1:
-            self.log("More than one catch line (rod passive?)")
-            self._record_catches(seen[1:], True, extra=True)
-        # Keep watching a moment: a rod passive (e.g. Polaris Serenade) can catch a second fish,
-        # whose line shows up next to or after the first. Each new line is counted once.
-        end = time.monotonic() + float(self.cfg["quest"].get("watch_seconds", 2.5))
-        while time.monotonic() < end and not self.quest.complete:
-            self._sleep(0.4)
-            try:
-                now = split_catches(self.ocr(self.cap.grab(self.quest_region)))
-            except Exception:
-                break
-            fresh = new_catches(seen, now)
-            if fresh:
-                self.log("Another catch line appeared (rod passive?)")
-                self._record_catches(fresh, True, extra=True)
-            if now:
-                seen = now
+        now = time.monotonic()
+        if now < self._next_popup_poll:
+            return
+        self._next_popup_poll = now + float(self.cfg["quest"].get("poll_seconds", 2.0))
+        from .quest import split_catches
+
+        self._popup_busy = True
+        try:
+            fresh = self._fresh_lines(split_catches(self.ocr(self.cap.grab(self.quest_region))))
+        except Exception:
+            fresh = []
+        finally:
+            self._popup_busy = False
+        if fresh:
+            self.log("A catch popup showed up between reels (rod passive?)")
+            self._record_catches(fresh, True, extra=True)
+
+    def _check_quest(self, ok: bool):
+        from .quest import split_catches
+
+        self._popup_busy = True
+        try:
+            text = self._read_popup()
+            if not text:
+                if ok:
+                    self.log("Catch popup: no text read (check quest.region with `fisch-macro test-ocr`)")
+                return
+            fresh = self._fresh_lines(split_catches(text))
+            self._record_catches(fresh[:1], ok)
+            if len(fresh) > 1:
+                self.log("More than one catch line (rod passive?)")
+                self._record_catches(fresh[1:], True, extra=True)
+            # Keep watching a moment: a passive's extra line can show up just after the first.
+            end = time.monotonic() + float(self.cfg["quest"].get("watch_seconds", 2.5))
+            while time.monotonic() < end and not self.quest.complete:
+                self._sleep(0.4)
+                try:
+                    more = self._fresh_lines(split_catches(self.ocr(self.cap.grab(self.quest_region))))
+                except Exception:
+                    break
+                if more:
+                    self.log("Another catch line appeared (rod passive?)")
+                    self._record_catches(more, True, extra=True)
+        finally:
+            self._popup_busy = False
 
     def _record_catches(self, lines: list[str], ok: bool, extra: bool = False):
         for line in lines:
