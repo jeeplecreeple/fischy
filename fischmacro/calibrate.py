@@ -274,8 +274,8 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
         if k in (ord("r"), ord("R")) and not image_path:
             continue
         break
-    region = _select("Box ONLY the line naming the fish, mutation words included (e.g. 'Shiny Albino Pike'). "
-                     "Leave out icons, weight and price. Make it wider than this name, as longer ones need room",
+    region = _select("Box the WHOLE 'You just caught a ...' line, end to end, with extra room on both sides "
+                     "(it is centred and grows with mutations). Not just the fish name. Keep it one line tall",
                      disp, scale, offset)
     cv2.destroyAllWindows()
     if not region:
