@@ -180,7 +180,7 @@ def locate_catch_line(img: np.ndarray, timeout: float = 20.0) -> tuple[int, int,
     x0, x1, y, h = (v / scale for v in found)
     cx = (x0 + x1) / 2
     # Wide: the line is centred and grows with mutations, long names and an "Extra!" prefix.
-    half = max((x1 - x0) * 1.2, W * 0.35)
+    half = max((x1 - x0) * 1.5, W * 0.45)
     rx0, rx1 = max(0, int(cx - half)), min(W, int(cx + half))
     ry0, ry1 = max(0, int(y - 2.2 * h)), min(H, int(y + h + 2.2 * h))
     return rx0, ry0, rx1 - rx0, ry1 - ry0

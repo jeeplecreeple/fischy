@@ -295,8 +295,8 @@ def calibrate_catch(cfg: dict, path, capture, image_path: str | None = None, del
                 region = [x + offset[0], y + offset[1], w, h]
         else:
             print("   Couldn't find it by itself, so draw the box by hand.")
-    region = region or _select("Box the WHOLE 'You just caught a ...' line, end to end, with extra room on both sides "
-                     "(it is centred and grows with mutations, long names and 'Extra!'). Not just the fish name",
+    region = region or _select("Box the whole AREA where catch text CAN appear, not just the text showing now: nearly the "
+                     "full screen width (long names, mutations and 'Extra!' grow both ways), and a line above and below",
                      disp, scale, offset)
     cv2.destroyAllWindows()
     if not region:
