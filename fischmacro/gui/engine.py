@@ -50,13 +50,22 @@ class Engine(QObject):
                 from ..capture import open_capture
                 from ..inputs import open_input
 
-                cap = open_capture(cfg["backend"]["capture"], int(cfg["backend"]["monitor"]))
+                cap = open_capture(cfg["backend"]["capture"], int(cfg["backend"]["monitor"]),
+                                   cfg["backend"].get("mss_backend", "auto"))
                 inp = open_input(cfg["backend"]["input"], cap.virtual)
         except Exception as e:
             self.failed.emit(str(e))
             self._close(cap, inp)
             return
         self.log.emit(f"Capture: {cap.name}   Input: {inp.name}")
+        try:
+            from ..capture import looks_black
+
+            if looks_black(cap.grab_monitor()):
+                self.log.emit("Warning: the screen capture is black. Run More → Check setup and "
+                              "try backend.mss_backend = \"xgetimage\" in the config.")
+        except Exception as e:
+            self.log.emit(f"Warning: test screen grab failed: {e}")
         try:
             factory = macro_factory or Macro
             self.macro = factory(cfg, cap, inp, self.control, self.log.emit)

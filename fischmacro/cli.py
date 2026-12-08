@@ -19,7 +19,8 @@ from .control import Control, send_command
 def _open_capture(cfg):
     from .capture import open_capture
 
-    return open_capture(cfg["backend"]["capture"], int(cfg["backend"]["monitor"]))
+    b = cfg["backend"]
+    return open_capture(b["capture"], int(b["monitor"]), b.get("mss_backend", "auto"))
 
 
 def _die(msg: str) -> int:
@@ -258,6 +259,12 @@ def cmd_doctor(args) -> int:
     except Exception:
         in_input = False
     print(f"input grp: {'yes (evdev hotkeys work)' if in_input else 'no (evdev hotkeys need it)'}")
+    try:
+        import mss
+
+        print(f"mss:       {getattr(mss, '__version__', '?')}")
+    except Exception as e:
+        print(f"mss:       not importable - {e}")
     print(f"grim:      {'found' if shutil.which('grim') else 'not found'}")
     print(f"tesseract: {'found' if shutil.which('tesseract') else 'not found (only needed for the quest stop)'}")
     if shutil.which("flatpak"):
@@ -276,8 +283,8 @@ def cmd_doctor(args) -> int:
         print(f"Regions:   reel {resolve_region(cfg['reel']['region'], DEFAULT_REEL_FRACTION, cap.monitor)}"
               f"  shake {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, cap.monitor)}")
         cap.close()
-    except RuntimeError as e:
-        print(f"Capture:   FAILED - {e}")
+    except Exception as e:
+        print(f"Capture:   FAILED - {type(e).__name__}: {e}")
     return 0
 
 

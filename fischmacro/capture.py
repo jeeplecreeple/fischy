@@ -8,16 +8,65 @@ import subprocess
 import numpy as np
 
 
+MSS_BACKENDS = ("xshmgetimage", "xgetimage", "xlib")
+
+
+def _new_mss(backend: str | None):
+    """An mss instance, on the given Linux backend when this mss version supports choosing one."""
+    import mss
+
+    factory = getattr(mss, "MSS", None)  # mss >= 10.2
+    if factory is None:
+        return mss.mss()
+    if backend:
+        return factory(backend=backend)
+    return factory()
+
+
 class MssCapture:
-    """X11 / XWayland capture via mss (fast, ~2 ms for a small region)."""
+    """X11 / XWayland capture via mss (fast, ~2 ms for a small region).
+
+    mss 10.2 switched Linux to a new shared-memory (XShm) backend by default. Where that
+    gives black frames, `backend="auto"` falls back to the older, slower ways of grabbing.
+    """
 
     name = "mss"
 
-    def __init__(self, monitor_index: int = 1):
+    def __init__(self, monitor_index: int = 1, backend: str = "auto"):
         import mss
 
-        self._sct = mss.mss()
-        mons = self._sct.monitors
+        order = [None] if not hasattr(mss, "MSS") else (
+            list(MSS_BACKENDS) if backend in ("auto", "", None) else [backend])
+        errors = []
+        self._sct = None
+        for b in order:
+            try:
+                sct = _new_mss(b)
+            except Exception as e:
+                errors.append(f"{b or 'default'}: {e}")
+                continue
+            try:
+                self._setup(sct, monitor_index)
+                frame = self._grab_with(sct, self.monitor)
+            except Exception as e:
+                errors.append(f"{b or 'default'}: {e}")
+                sct.close()
+                continue
+            if self._sct is not None and looks_black(frame):
+                sct.close()  # already holding a working one; this one is no better
+                continue
+            if self._sct is not None:
+                self._sct.close()
+            self._sct, self.backend = sct, b or "default"
+            if not looks_black(frame):
+                break  # first backend that shows a real picture wins
+        if self._sct is None:
+            raise RuntimeError("; ".join(errors) or "mss could not open the display")
+        self._setup(self._sct, monitor_index)
+        self.name = f"mss ({self.backend})" if self.backend != "default" else "mss"
+
+    def _setup(self, sct, monitor_index):
+        mons = sct.monitors
         if monitor_index >= len(mons):
             monitor_index = 1
         m = mons[monitor_index]
@@ -25,10 +74,15 @@ class MssCapture:
         self.monitor = (m["left"], m["top"], m["width"], m["height"])
         self.virtual = (v["left"], v["top"], v["width"], v["height"])
 
-    def grab(self, region) -> np.ndarray:
+    @staticmethod
+    def _grab_with(sct, region) -> np.ndarray:
         x, y, w, h = region
-        shot = self._sct.grab({"left": int(x), "top": int(y), "width": int(w), "height": int(h)})
-        return np.asarray(shot)[:, :, :3]
+        shot = sct.grab({"left": int(x), "top": int(y), "width": int(w), "height": int(h)})
+        # Copy: with the shared-memory backend the buffer can be reused by the next grab.
+        return np.array(shot, dtype=np.uint8)[:, :, :3].copy()
+
+    def grab(self, region) -> np.ndarray:
+        return self._grab_with(self._sct, region)
 
     def grab_monitor(self) -> np.ndarray:
         return self.grab(self.monitor)
@@ -84,11 +138,11 @@ def looks_black(img: np.ndarray) -> bool:
     return img.size == 0 or float(img.mean()) < 2.0
 
 
-def open_capture(kind: str = "auto", monitor_index: int = 1):
+def open_capture(kind: str = "auto", monitor_index: int = 1, mss_backend: str = "auto"):
     errors = []
     if kind in ("auto", "mss"):
         try:
-            cap = MssCapture(monitor_index)
+            cap = MssCapture(monitor_index, mss_backend)
             if kind == "auto" and looks_black(cap.grab_monitor()) and shutil.which("grim"):
                 cap.close()
                 return GrimCapture(monitor_index)

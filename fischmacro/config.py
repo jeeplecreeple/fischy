@@ -40,6 +40,7 @@ DEFAULTS: dict = {
         "capture": "auto",
         "input": "auto",
         "monitor": 1,
+        "mss_backend": "auto",
     },
     "hotkeys": {
         "enabled": True,
@@ -121,6 +122,7 @@ COMMENTS = {
     "general.log_file": "Also append the log to this file (empty = off)",
     "backend": "auto | mss | grim  (capture)   and   auto | uinput | x11  (input)",
     "backend.monitor": "Monitor index for default regions/calibration (1 = primary)",
+    "backend.mss_backend": "How mss grabs the screen: auto | xshmgetimage | xgetimage | xlib\n# auto tries them in that order and keeps the first that is not black",
     "hotkeys": "Global hotkeys (physical key names). Also: `fisch-macro pause|resume|stop` from any terminal/shortcut",
     "cast.hold_seconds": "How long to hold left mouse to charge the cast",
     "cast.wait_after_cast": "Wait after releasing before looking for shakes",
@@ -248,6 +250,8 @@ def validate(cfg: dict) -> list[str]:
         errors.append("shake.mode must be navigation, click or none")
     if cfg["backend"]["capture"] not in ("auto", "mss", "grim"):
         errors.append("backend.capture must be auto, mss or grim")
+    if cfg["backend"].get("mss_backend", "auto") not in ("auto", "xshmgetimage", "xgetimage", "xlib"):
+        errors.append("backend.mss_backend must be auto, xshmgetimage, xgetimage or xlib")
     if cfg["backend"]["input"] not in ("auto", "uinput", "x11"):
         errors.append("backend.input must be auto, uinput or x11")
     for key in ("bar_color", "fish_color"):
