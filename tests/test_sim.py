@@ -499,3 +499,29 @@ def test_passive_extra_fish_counts_for_the_quest():
     reason = m.run()
     assert reason.startswith("quest complete") and m.caught == 2, (reason, m.caught)
     assert any("Another catch line" in s for s in log_lines)
+
+
+def test_catch_text_reads_in_a_big_box():
+    import shutil
+
+    import cv2
+    import pytest
+
+    from fischmacro.quest import ocr_text, split_catches
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    rng = np.random.default_rng(3)
+    img = cv2.GaussianBlur(rng.integers(0, 160, (420, 1600, 3), dtype=np.uint8), (9, 9), 0)
+
+    def draw(text, y):
+        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, 1.2, 2)
+        x = (1600 - tw) // 2
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_DUPLEX, 1.2, (0, 0, 0), 7, cv2.LINE_AA)
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_DUPLEX, 1.2, (255, 255, 255), 2, cv2.LINE_AA)
+
+    draw("You just caught a Shiny Sparkling Albino Frilled Shark at 7kg! (1/8)", 200)
+    draw("Extra! You just caught a Pike at 2kg! (1/3)", 250)
+    lines = split_catches(ocr_text(img))
+    assert len(lines) == 2, lines
+    assert "Frilled" in lines[0] and "Pike" in lines[1]

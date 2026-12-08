@@ -135,7 +135,7 @@ def split_catches(text: str) -> list[str]:
         if seg and clean(seg[0]) in ("you", "just"):  # "Extra! You just ..." without "caught" read
             seg = [w for w in seg if clean(w) not in ("you", "just")]
         # Stop after the weight ("at 7kg!"): what follows is other UI or noise from the scene.
-        kg = next((j for j, w in enumerate(seg) if "kg" in w.lower()), None)
+        kg = next((j for j, w in enumerate(seg) if "kg" in w.lower() or re.search(r"\dk[gqa9]", w.lower())), None)
         seg = seg[:kg + 1] if kg is not None else seg[:8]
         if seg:
             out.append(" ".join(seg))
@@ -252,11 +252,155 @@ def _tesseract(prepared: np.ndarray, timeout: float) -> str:
     return " ".join(r.stdout.decode("utf-8", "replace").split())
 
 
+def outlined_text_mask(img: np.ndarray) -> np.ndarray:
+    """Pixels of outlined popup text: bright, with a dark outline pixel close by. Bright parts of
+    the game scene have no outline, so they drop out."""
+    import cv2
+
+    bright = (img.max(axis=2) >= 185) & (img.min(axis=2) >= 110)
+    dark = (img.max(axis=2) <= 110).astype(np.uint8)
+    near_dark = cv2.dilate(dark, np.ones((5, 5), np.uint8)) > 0
+    return (bright & near_dark).astype(np.uint8)
+
+
+def find_text_lines(img: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Boxes (x, y, w, h) of the rows of outlined text in img, top to bottom.
+
+    Text rows show up as bands of rows with many text pixels spread across a wide span; a fish
+    sprite or a bright bit of scene is short and narrow by comparison."""
+    mask = outlined_text_mask(img)
+    h, w = mask.shape
+    if not mask.any():
+        return []
+    rows = mask.sum(axis=1)
+    on = rows >= max(4, int(rows.max() * 0.3))
+    bands, start = [], None
+    for y, v in enumerate(list(on) + [False]):
+        if v and start is None:
+            start = y
+        elif not v and start is not None:
+            bands.append((start, y))
+            start = None
+    # Bridge 1-2 row gaps inside a line (thin letter parts).
+    joined = []
+    for b in bands:
+        if joined and b[0] - joined[-1][1] <= 3:
+            joined[-1] = (joined[-1][0], b[1])
+        else:
+            joined.append(b)
+    out = []
+    for y0, y1 in joined:
+        bh = y1 - y0
+        if bh < 6 or bh > max(12, h * 0.4):
+            continue
+        colsum = mask[y0:y1].sum(axis=0)
+        cols = np.flatnonzero(colsum >= 2)
+        if cols.size == 0:
+            continue
+        # Text spans many columns; drop small stray specks far from the rest at either end.
+        groups = [g for g in np.split(cols, np.flatnonzero(np.diff(cols) > bh * 3) + 1) if len(g) >= bh]
+        if not groups:
+            continue
+        x0, x1 = int(groups[0][0]), int(groups[-1][-1]) + 1
+        if x1 - x0 < bh * 4:
+            continue
+        out.append((x0, y0, x1 - x0, bh))
+    return out
+
+
+def _read_lines(img: np.ndarray, timeout: float) -> str:
+    """Read each text line on its own: a big box with game scene around the text doesn't matter."""
+    import cv2
+
+    out = []
+    H, W = img.shape[:2]
+    for x, y, w, h in find_text_lines(img):
+        pad = max(4, h // 3)
+        crop = img[max(0, y - pad): min(H, y + h + pad), max(0, x - pad): min(W, x + w + pad)]
+        mask = outlined_text_mask(crop)
+        big = cv2.resize(np.where(mask > 0, 0, 255).astype(np.uint8), None, fx=2, fy=2,
+                         interpolation=cv2.INTER_NEAREST)
+        ok, png = cv2.imencode(".png", big)
+        if not ok:
+            continue
+        try:
+            r = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7"], input=png.tobytes(),
+                               capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            continue
+        t = " ".join(r.stdout.decode("utf-8", "replace").split())
+        if t:
+            out.append(t)
+    return " ".join(out)
+
+
+def _tsv_words(prepared: np.ndarray, timeout: float) -> list[tuple[str, int, int, int, int]]:
+    import cv2
+
+    ok, png = cv2.imencode(".png", prepared)
+    if not ok:
+        return []
+    try:
+        r = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"], input=png.tobytes(),
+                           capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return []
+    rows = [l.split("\t") for l in r.stdout.decode("utf-8", "replace").splitlines()[1:]]
+    return [(c[11], *(int(v) for v in c[6:10])) for c in rows
+            if len(c) >= 12 and c[11].strip() and c[10] not in ("-1",)]
+
+
+def _is_marker(word: str) -> bool:
+    c = re.sub(r"[^a-z]", "", word.lower())
+    return _similar(c, "caught") >= 0.75 or (len(c) >= 4 and _similar(c, "extra") >= 0.8)
+
+
+def _read_caught_lines(img: np.ndarray, timeout: float) -> str:
+    """The catch lines anywhere in the region, read from Tesseract's sparse-text word list.
+
+    Sparse mode finds words wherever they are, so a big box around the popup (room for long
+    names, mutations and a second "Extra!" line) reads as well as a tight one. Words are put
+    back into lines by height, and only lines with "caught" or "Extra" are kept."""
+    import cv2
+
+    attempts = [np.where(img.min(axis=2) >= t, 0, 255).astype(np.uint8) for t in (200, 170)]
+    attempts.append(cv2.resize(prepare_for_ocr(img), None, fx=1 / 3, fy=1 / 3, interpolation=cv2.INTER_AREA))
+    for prepared in attempts:
+        words = _tsv_words(prepared, timeout)
+        if not any(_is_marker(w[0]) for w in words):
+            continue
+        # Group words into lines by their bottom edge, which stays put even when a word's box
+        # grows upwards into the scene behind it.
+        hs = sorted(w[4] for w in words if len(re.sub(r"[^A-Za-z0-9]", "", w[0])) >= 2) or [10]
+        tol = max(5, 0.7 * hs[min(len(hs) - 1, (3 * len(hs)) // 4)])
+        lines = []
+        for w in sorted(words, key=lambda w: w[2] + w[4]):
+            bot = w[2] + w[4]
+            if lines and bot - lines[-1]["first"] <= tol:
+                lines[-1]["words"].append(w)
+            else:
+                lines.append({"first": bot, "top": w[2], "words": [w]})
+        out = []
+        for line in sorted(lines, key=lambda l: l["top"]):
+            ws = sorted(line["words"], key=lambda w: w[1])
+            if any(_is_marker(w[0]) for w in ws):
+                out.append(" ".join(w[0] for w in ws))
+        if out:
+            return " ".join(out)
+    return ""
+
+
 def ocr_text(img: np.ndarray, timeout: float = 5.0) -> str:
-    """Text of the catch popup region. Tries the bright-text mask first (works over a busy game
-    scene and in a tall region), then the plain threshold."""
+    """Text of the catch popup region. Big regions work: the catch lines are found first and
+    read from tight crops. Falls back to reading outlined text lines, then the whole region."""
     if img is None or img.size == 0:
         return ""
+    caught = _read_caught_lines(img, timeout)
+    if any(_similar(w, "caught") >= 0.75 for w in _words(caught)):
+        return caught
+    lines = _read_lines(img, timeout)
+    if any(_similar(w, "caught") >= 0.75 for w in _words(lines)):
+        return lines
     first = _tesseract(bright_text_mask(img), timeout)
     if any(_similar(w, "caught") >= 0.75 for w in _words(first)):
         return first
