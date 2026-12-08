@@ -72,10 +72,9 @@ def _pick_color(title: str, crop):
     return color
 
 
-def _preview(cfg, crop):
+def _preview(rc, crop):
     import cv2
 
-    rc = cfg["reel"]
     reading = read_reel(crop, rc)
     vis = crop.copy()
     if reading.bar:
@@ -95,8 +94,17 @@ def _preview(cfg, crop):
     return reading
 
 
-def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5):
+def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: int = 5,
+              rod_name: str | None = None):
     import cv2
+
+    from .rods import find_rod, reel_settings
+
+    rod = find_rod(cfg, rod_name) if rod_name else None
+    # Colours go to the rod's profile when calibrating a rod, else to [reel].
+    colours = rod if rod is not None else cfg["reel"]
+    if rod is not None:
+        print(f"Calibrating rod {rod['name']!r}: equip it and start fishing with it.")
 
     mon = capture.monitor
     offset = (mon[0], mon[1])
@@ -135,11 +143,11 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     if crop.size:
         c = _pick_color("2/5  Click on YOUR BAR (the light box you control)", crop)
         if c:
-            cfg["reel"]["bar_color"] = c
+            colours["bar_color"] = c
         c = _pick_color("3/5  Click on the FISH marker (thin dark line/icon)", crop)
         if c:
-            cfg["reel"]["fish_color"] = c
-        _preview(cfg, crop)
+            colours["fish_color"] = c
+        _preview(reel_settings(cfg, rod), crop)
 
     prog = _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"
                    "   With it, only real catches are counted. Without it, catches are estimated.",
@@ -163,7 +171,9 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     cv2.destroyAllWindows()
     save(cfg, path)
     print(f"\nSaved to {path}")
-    print(f"  reel region {cfg['reel']['region']}  bar {cfg['reel']['bar_color']}  fish {cfg['reel']['fish_color']}")
+    where = f"rod {rod['name']!r}: " if rod is not None else ""
+    print(f"  reel region {cfg['reel']['region']}  {where}bar {colours.get('bar_color', cfg['reel']['bar_color'])}"
+          f"  fish {colours.get('fish_color', cfg['reel']['fish_color'])}")
     if cfg["progress"]["enabled"]:
         print(f"  progress bar {cfg['progress']['region']}  fill {cfg['progress']['fill_color']}")
     print(f"  shake region {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, mon)}")

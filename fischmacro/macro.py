@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region
+from .rods import AutoTuner, find_rod, load_tuning, reel_settings, rod_key, save_tuning
 from .vision import ReelController, find_shake_buttons, progress_fraction, read_reel
 
 
@@ -27,7 +28,7 @@ class Logger:
 
 
 class Macro:
-    def __init__(self, cfg, capture, inp, control, log: Logger):
+    def __init__(self, cfg, capture, inp, control, log: Logger, tuning_path=None):
         self.cfg = cfg
         self.cap = capture
         self.inp = inp
@@ -47,6 +48,66 @@ class Macro:
         self.nav_on = False
         self.last_inside_ratio = 0.0
         self.started = time.monotonic()
+
+        # Rods: the profile in use, its reel settings, and its auto-tuner.
+        self.tuning_path = tuning_path
+        self.tuning = load_tuning(tuning_path)
+        self.rods = list(cfg["rod"])
+        self.rod = find_rod(cfg, cfg["rods"]["active"]) if cfg["rods"]["active"] else None
+        self.rod_caught = 0
+        self.rod_started = time.monotonic()
+        self._load_rod()
+
+    # -- rods ------------------------------------------------------------
+    def _load_rod(self):
+        self.rc = reel_settings(self.cfg, self.rod, self.tuning)
+        self.tuner = None
+        if self.cfg["rods"]["autotune"]:
+            self.tuner = AutoTuner(self.rc, self.tuning.get(rod_key(self.rod)),
+                                   int(self.cfg["rods"]["reels_per_trial"]))
+            self.rc.update(self.tuner.params())
+
+    def _tune(self, score: float):
+        if not self.tuner:
+            return
+        msg = self.tuner.record(score)
+        self.rc.update(self.tuner.params())
+        if msg:
+            self.log(msg)
+            self.tuning[rod_key(self.rod)] = self.tuner.state()
+            try:
+                save_tuning(self.tuning, self.tuning_path)
+            except OSError as e:
+                self.log(f"Could not save tuning: {e}")
+
+    def switch_rod(self, rod: dict, why: str = ""):
+        """Equip `rod` with its hotbar key. Does nothing if it is already the active rod."""
+        if self.rod is rod or (self.rod and rod and self.rod.get("name") == rod.get("name")):
+            return
+        self._release_all()
+        self.log(f"Switching to {rod['name']} (key {rod['key']}){' - ' + why if why else ''}")
+        self.inp.key_tap(str(rod["key"]))
+        self.rod = rod
+        self.rod_caught = 0
+        self.rod_started = time.monotonic()
+        self._load_rod()
+        self._sleep(float(self.cfg["rods"]["equip_delay"]))
+
+    def _maybe_rotate_rod(self):
+        rc = self.cfg["rods"]
+        if len(self.rods) < 2:
+            return
+        n, mins = int(rc["switch_after_catches"]), float(rc["switch_after_minutes"])
+        why = ""
+        if n and self.rod_caught >= n:
+            why = f"{self.rod_caught} catches"
+        elif mins and time.monotonic() - self.rod_started >= mins * 60:
+            why = f"{mins:g} min"
+        if not why:
+            return
+        names = [r["name"] for r in self.rods]
+        i = names.index(self.rod["name"]) if self.rod and self.rod["name"] in names else -1
+        self.switch_rod(self.rods[(i + 1) % len(self.rods)], why)
 
     # -- helpers ---------------------------------------------------------
     def _checkpoint(self) -> bool:
@@ -98,7 +159,7 @@ class Macro:
                 self._nav(False)
 
     def _reel_reading(self):
-        return read_reel(self.cap.grab(self.reel_region), self.cfg["reel"])
+        return read_reel(self.cap.grab(self.reel_region), self.rc)
 
     def elapsed(self) -> float:
         return time.monotonic() - self.started
@@ -154,7 +215,7 @@ class Macro:
             self._nav(False)
 
     def reel(self) -> tuple[bool, float]:
-        rc = self.cfg["reel"]
+        rc = self.rc
         ctrl = ReelController(rc["deadzone"], rc["lookahead"], coast=rc["fish_coast"])
         period = 1.0 / max(10, rc["loop_hz"])
         start = last_seen = time.monotonic()
@@ -208,6 +269,10 @@ class Macro:
             + (f", time limit {g['max_minutes']} min" if max_s else "")
             + f" | shake: {self.cfg['shake']['mode']}"
         )
+        if self.rod:
+            self.log(f"Rod: {self.rod['name']} (keep it equipped), "
+                     f"lookahead {self.rc['lookahead']:.2f}, deadzone {self.rc['deadzone']:.2f}"
+                     + (", auto-tune on" if self.tuner else ""))
         self.log(f"Reel region {self.reel_region}, shake region {self.shake_region}")
         if self.progress_region:
             self.log(f"Counting catches from the progress bar at {self.progress_region}")
@@ -250,9 +315,12 @@ class Macro:
                 return
         self.fail_streak = 0
         ok, dur = self.reel()
+        if dur >= 0.5:
+            self._tune(self.last_inside_ratio)
         how = "" if self.progress_region else f", fish in bar {self.last_inside_ratio:.0%}"
         if ok:
             self.caught += 1
+            self.rod_caught += 1
             tgt = self.cfg["general"]["target_fish"]
             self.log(f"Caught #{self.caught}{'/' + str(tgt) if tgt else ''}  "
                      f"(reel {dur:.1f}s{how}, {self.rate():.1f} fish/min)")
@@ -260,6 +328,7 @@ class Macro:
             self.escaped += 1
             self.log(f"Fish escaped (reel {dur:.1f}s{how}). Escapes so far: {self.escaped}")
         self._sleep(self.cfg["general"]["after_catch_delay"])
+        self._maybe_rotate_rod()
 
     def finish(self, reason: str):
         mins = self.elapsed() / 60

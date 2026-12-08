@@ -42,6 +42,8 @@ def cmd_run(args) -> int:
         cfg["backend"]["input"] = args.input
     if args.delay is not None:
         cfg["general"]["start_delay"] = args.delay
+    if args.rod is not None:
+        cfg["rods"]["active"] = args.rod
     if errs := validate(cfg):
         return _die("bad config " + str(path) + ":\n  " + "\n  ".join(errs))
 
@@ -104,6 +106,18 @@ def cmd_run(args) -> int:
 def cmd_calibrate(args) -> int:
     cfg, path = load_or_init(args.config)
     from .calibrate import calibrate
+    from .rods import find_rod
+
+    if args.rod:
+        if not find_rod(cfg, args.rod):
+            if not args.key:
+                return _die(f"no rod called {args.rod!r} yet. Add --key with its hotbar key, "
+                            f"e.g. fisch-macro calibrate --rod {args.rod!r} --key 2")
+            cfg["rod"].append({"name": args.rod, "key": args.key.upper()})
+            if errs := validate(cfg):
+                return _die("; ".join(errs))
+        elif args.key:
+            find_rod(cfg, args.rod)["key"] = args.key.upper()
 
     try:
         cap = _open_capture(cfg)
@@ -122,7 +136,7 @@ def cmd_calibrate(args) -> int:
             monitor = (0, 0, img.shape[1], img.shape[0])
 
         cap = _Dummy()
-    calibrate(cfg, path, cap, image_path=args.image, delay=args.delay)
+    calibrate(cfg, path, cap, image_path=args.image, delay=args.delay, rod_name=args.rod)
     return 0
 
 
@@ -252,6 +266,39 @@ def cmd_doctor(args) -> int:
     return 0
 
 
+# ------------------------------------------------------------------------- rods
+def cmd_rods(args) -> int:
+    from .rods import load_tuning, rod_key, save_tuning, tuning_path
+
+    cfg, path = load(args.config)
+    tuning = load_tuning()
+    if args.reset_tuning is not None:
+        name = args.reset_tuning
+        if name:
+            tuning.pop(name, None)
+        else:
+            tuning = {}
+        save_tuning(tuning)
+        print(f"Cleared learned tuning for {name or 'all rods'} in {tuning_path()}")
+        return 0
+    rods = cfg["rod"]
+    if not rods:
+        print(f"No rods set up in {path}.")
+        print("Add one with: fisch-macro calibrate --rod \"Rod Name\" --key 2   (2 = its hotbar key)")
+        return 0
+    active = cfg["rods"]["active"].lower()
+    for rod in rods:
+        t = tuning.get(rod_key(rod), {})
+        learned = (f"lookahead {t['lookahead']:.2f}, deadzone {t['deadzone']:.2f}, "
+                   f"fish in bar {t.get('score', 0):.0%} over {t.get('reels', 0)} reels") if t else "not tuned yet"
+        mark = "*" if rod["name"].lower() == active else " "
+        print(f"{mark} {rod['name']:<24} key {rod['key']:<4} {learned}")
+    r = cfg["rods"]
+    if r["switch_after_catches"] or r["switch_after_minutes"]:
+        print(f"Switching every {r['switch_after_catches'] or '-'} catches / {r['switch_after_minutes'] or '-'} min")
+    return 0
+
+
 # ----------------------------------------------------------------------- config
 def cmd_config(args) -> int:
     if args.reset:
@@ -297,11 +344,14 @@ def main(argv=None) -> int:
     r.add_argument("--input", choices=["auto", "uinput", "x11"])
     r.add_argument("--delay", type=float, help="seconds before starting")
     r.add_argument("--no-hotkeys", action="store_true")
+    r.add_argument("--rod", help="name of the rod you have equipped (a [[rod]] in the config)")
     r.set_defaults(fn=cmd_run)
 
     c = sub.add_parser("calibrate", parents=[common], help="pick reel/shake regions and colours")
     c.add_argument("--image", help="calibrate from a saved screenshot instead of capturing")
     c.add_argument("--delay", type=int, default=6, help="countdown before the screenshot")
+    c.add_argument("--rod", help="save the colours to this rod's profile instead of [reel]")
+    c.add_argument("--key", help="with --rod: the hotbar key that equips the rod (creates the profile)")
     c.set_defaults(fn=cmd_calibrate)
 
     t = sub.add_parser("test-capture", parents=[common], help="save a screenshot with regions drawn")
@@ -318,6 +368,11 @@ def main(argv=None) -> int:
     t.set_defaults(fn=cmd_test_input)
 
     sub.add_parser("doctor", parents=[common], help="check environment & permissions").set_defaults(fn=cmd_doctor)
+
+    t = sub.add_parser("rods", parents=[common], help="list rod profiles and what auto-tune learned")
+    t.add_argument("--reset-tuning", nargs="?", const="", metavar="ROD",
+                   help="forget learned tuning for ROD (or all rods)")
+    t.set_defaults(fn=cmd_rods)
 
     t = sub.add_parser("config", parents=[common], help="show/edit/reset the config file")
     t.add_argument("--edit", action="store_true")

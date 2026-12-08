@@ -168,13 +168,13 @@ def test_shake_detection():
     assert found and abs(found[0][0] - 600) < 3 and abs(found[0][1] - 250) < 3
 
 
-def _controller_sim(seed=1, drop_p=0.0, burst=0, n=6000):
+def _controller_sim(seed=1, drop_p=0.0, burst=0, n=6000, deadzone=0.15, lookahead=0.15):
     """Pure physics sim, no screen. Returns the fraction of time the fish was inside the bar.
 
     With drop_p > 0, the fish marker goes missing for `burst` frames at a time.
     """
     rng = random.Random(seed)
-    ctrl = ReelController(0.15, 0.15)
+    ctrl = ReelController(deadzone, lookahead)
     bar_x, bar_v, bw, tw = 300.0, 0.0, 180, 773
     fish, target = 400.0, 400.0
     inside = hidden = 0
@@ -212,8 +212,11 @@ def test_controller_keeps_tracking_when_fish_drops_out():
 
 def _run_macro(cfg, game):
     log_lines = []
+    import tempfile
+
     ctl = Control(Path("/tmp/fisch-test.ctl"))
-    m = Macro(cfg, game, game, ctl, lambda s: log_lines.append(s))
+    tune = Path(tempfile.mkdtemp()) / "tuning.toml"
+    m = Macro(cfg, game, game, ctl, lambda s: log_lines.append(s), tuning_path=tune)
     reason = m.run()
     return m, reason, log_lines
 
@@ -254,6 +257,50 @@ def test_escapes_are_not_counted():
     assert m.caught == wins and m.escaped >= losses
 
 
+def test_autotune_improves_bad_settings():
+    """Start from settings that track badly; the tuner should find better ones."""
+    from fischmacro.rods import AutoTuner
+
+    tuner = AutoTuner({"lookahead": 0.02, "deadzone": 0.03}, reels_per_trial=3, rng=random.Random(7))
+    start = _controller_sim(seed=100, n=1500, **tuner.params())
+    for reel in range(150):
+        tuner.record(_controller_sim(seed=reel, n=1500, **tuner.params()))
+    end = _controller_sim(seed=100, n=1500, **tuner.best)
+    print(f"autotune: {start:.1%} -> {end:.1%} with {tuner.best}")
+    assert end > start + 0.03
+    state = tuner.state()
+    again = AutoTuner({"lookahead": 0.1, "deadzone": 0.1}, state)
+    assert again.best == tuner.best  # learned values carry over to the next run
+
+
+def test_rods_switch_after_catches():
+    game = FakeGame(random.Random(6))
+    keys = []
+    real_tap = game.key_tap
+    game.key_tap = lambda name, hold=0.0: (keys.append(name), real_tap(name, hold))
+    cfg = _cfg(general__target_fish=5, rods__switch_after_catches=2, rods__equip_delay=0.05,
+               rods__active="Basic")
+    cfg["rod"] = [{"name": "Basic", "key": "1"}, {"name": "Rapid", "key": "2", "lookahead": 0.12}]
+    assert not C.validate(cfg)
+    m, reason, log = _run_macro(cfg, game)
+    assert reason == "target reached" and m.caught == 5
+    switches = [k for k in keys if k in ("1", "2")]
+    print(f"rod keys pressed: {switches}")
+    assert switches == ["2", "1"]  # Basic -> Rapid after 2, Rapid -> Basic after 4
+    assert any("Switching to Rapid" in line for line in log)
+
+
+def test_rod_config_validation():
+    import copy
+
+    cfg = copy.deepcopy(C.DEFAULTS)
+    cfg["rod"] = [{"name": "Basic", "key": "1"}]
+    cfg["rods"]["active"] = "Nope"
+    cfg["rods"]["switch_after_catches"] = 3
+    errs = " ".join(C.validate(cfg))
+    assert "no [[rod]] with that name" in errs and "fewer than two" in errs
+
+
 def test_config_roundtrip(tmp_path=None):
     import copy
     import tempfile
@@ -262,6 +309,8 @@ def test_config_roundtrip(tmp_path=None):
     p = d / "config.toml"
     cfg = copy.deepcopy(C.DEFAULTS)
     cfg["reel"]["region"] = [1, 2, 3, 4]
+    cfg["rod"] = [{"name": "Rapid Rod", "key": "2", "fish_color": [1, 2, 3]}]
+    cfg["rods"]["active"] = "Rapid Rod"
     C.save(cfg, p)
     loaded, _ = C.load(p)
     assert loaded == cfg

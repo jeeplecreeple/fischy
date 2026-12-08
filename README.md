@@ -84,6 +84,20 @@ When it finishes, it runs `on_finish_command` if you set one. Example:
 on_finish_command = "notify-send 'Fisch macro' 'Done: {caught} fish ({reason})'"
 ```
 
+## Rods
+
+Each rod can have its own profile with its hotbar key, its own reel colours and its own tuning.
+
+```bash
+fisch-macro calibrate --rod "Rapid Rod" --key 2   # make a profile and pick its colours
+fisch-macro run --rod "Rapid Rod"                 # say which rod you have equipped
+fisch-macro rods                                  # list rods and what auto-tune learned
+```
+
+* **Auto-tune** (`rods.autotune`, on by default) learns the best `reel.lookahead` and `reel.deadzone` for each rod while you fish. Every few reels it tries a small change and keeps it only if the fish stays in your bar more. What it learns is saved in `~/.config/fisch-macro/tuning.toml` and used next time. `fisch-macro rods --reset-tuning "Rapid Rod"` starts that rod over.
+* **Switching:** set `rods.switch_after_catches` or `rods.switch_after_minutes` and the macro rotates through your `[[rod]]` list in order, pressing each rod's key. Start with the `active` rod already equipped, since pressing a rod's key while it's held puts it away.
+* Any `[reel]` colour or tuning setting can go in a `[[rod]]` block to override it for that rod.
+
 ## How it works
 
 ```

@@ -83,6 +83,15 @@ DEFAULTS: dict = {
         "max_duration": 90.0,
         "loop_hz": 120,
     },
+    "rods": {
+        "active": "",
+        "autotune": True,
+        "reels_per_trial": 3,
+        "switch_after_catches": 0,
+        "switch_after_minutes": 0.0,
+        "equip_delay": 1.5,
+    },
+    "rod": [],
     "progress": {
         "enabled": False,
         "region": [],
@@ -124,6 +133,14 @@ COMMENTS = {
     "reel.catch_min_inside": "Without a progress bar: a reel counts as a catch if the fish was inside your bar\n# at least this fraction of the time (0-1). Ignored when [progress] is enabled",
     "reel.end_after_missing": "Minigame counts as over once the bar is gone this many seconds",
     "reel.loop_hz": "Max control loop rate",
+    "rods": "Rods. Add a [[rod]] block per rod (see below), then pick one with `active` or `run --rod NAME`.\n# Keep the active rod equipped when you start: the macro only presses a rod's key to SWITCH to it",
+    "rods.active": "Name of the rod you have equipped when starting (\"\" = no profile, use [reel] as is)",
+    "rods.autotune": "Learn the best reel.lookahead and reel.deadzone for each rod while fishing (saved in tuning.toml)",
+    "rods.reels_per_trial": "Auto-tune: reels to judge each setting over (more = slower but steadier)",
+    "rods.switch_after_catches": "Switch to the next rod in the list after this many catches on one rod (0 = never)",
+    "rods.switch_after_minutes": "Switch to the next rod after this many minutes on one rod (0 = never)",
+    "rods.equip_delay": "Seconds to wait after pressing a rod's key before casting",
+    "rod": "One block per rod. name and key (its hotbar key) are required; any reel colour or tuning\n# setting can be added to override [reel] for that rod. Example:\n#   [[rod]]\n#   name = \"Rapid Rod\"\n#   key = \"2\"\n#   fish_color = [67, 75, 91]\n# `fisch-macro calibrate --rod NAME` fills in the colours for you",
     "progress": "Read the progress bar to tell catches from escapes exactly. `calibrate` sets this up.\n# Off = estimate from how long the fish stayed in your bar (reel.catch_min_inside)",
 }
 
@@ -153,10 +170,17 @@ def dumps(cfg: dict) -> str:
         "# Key names are physical keys: ENTER, BACKSLASH, F7, A, SPACE ...",
         "",
     ]
-    for section, values in cfg.items():
-        if not isinstance(values, dict):
-            out.append(tomli_w.dumps({section: values}).strip())
+    tables = {k: v for k, v in cfg.items() if isinstance(v, dict)}
+    arrays = {k: v for k, v in cfg.items() if isinstance(v, list) and v and all(isinstance(i, dict) for i in v)}
+    # Plain top-level keys must come before the first [table] in TOML.
+    for k, v in cfg.items():
+        if k in tables or k in arrays:
             continue
+        if c := COMMENTS.get(k):
+            out.append(f"# {c}")
+        out.append(tomli_w.dumps({k: v}).strip())
+        out.append("")
+    for section, values in tables.items():
         if c := COMMENTS.get(section):
             out.append(f"# {c}")
         out.append(f"[{section}]")
@@ -164,6 +188,11 @@ def dumps(cfg: dict) -> str:
             if c := COMMENTS.get(f"{section}.{k}"):
                 out.append(f"# {c}")
             out.append(tomli_w.dumps({k: v}).strip())
+        out.append("")
+    for name, items in arrays.items():
+        if c := COMMENTS.get(name):
+            out.append(f"# {c}")
+        out.append(tomli_w.dumps({name: items}).strip())
         out.append("")
     return "\n".join(out)
 
@@ -213,6 +242,23 @@ def validate(cfg: dict) -> list[str]:
             key_code(cfg["shake"][name])
         except ValueError as e:
             errors.append(f"shake.{name}: {e}")
+    names = set()
+    for i, rod in enumerate(cfg["rod"]):
+        if not isinstance(rod, dict) or not rod.get("name") or not rod.get("key"):
+            errors.append(f"rod #{i + 1} needs a name and a key")
+            continue
+        if rod["name"].lower() in names:
+            errors.append(f"two rods are called {rod['name']!r}")
+        names.add(rod["name"].lower())
+        try:
+            key_code(str(rod["key"]))
+        except ValueError as e:
+            errors.append(f"rod {rod['name']!r} key: {e}")
+    active = cfg["rods"]["active"]
+    if active and active.lower() not in names:
+        errors.append(f"rods.active is {active!r} but there is no [[rod]] with that name")
+    if (cfg["rods"]["switch_after_catches"] or cfg["rods"]["switch_after_minutes"]) and len(names) < 2:
+        errors.append("rod switching is on but fewer than two [[rod]] blocks are set up")
     for name in ("pause", "stop"):
         try:
             key_code(cfg["hotkeys"][name])
