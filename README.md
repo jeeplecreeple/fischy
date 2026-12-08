@@ -43,7 +43,8 @@ Start fishing by hand. When the **reel minigame** is on screen, the countdown ta
 1. Drag a thin box over the reel bar track.
 2. Click **your bar** (the light box you move).
 3. Click the **fish marker**.
-4. *(Optional, click-shake mode only)* box the area where SHAKE buttons appear.
+4. *(Recommended)* box the **progress bar** and click its filled part. This makes the catch count exact.
+5. *(Optional, click-shake mode only)* box the area where SHAKE buttons appear.
 
 It shows what it detected (green = bar, red = fish) and saves to `~/.config/fisch-macro/config.toml`.
 
@@ -92,7 +93,7 @@ cast (hold LMB) → shake until reel bar appears → reel → count → repeat
 * **Shake, `navigation` mode (default, most reliable):** turns on Roblox UI navigation, spams Enter on the SHAKE button, then turns navigation off when the reel starts.
 * **Shake, `click` mode:** finds white round SHAKE buttons in the shake region and clicks them.
 * **Reel:** reads the bar strip about 100 times a second. It finds your bar and the fish by colour, estimates both speeds, and holds or releases left-click to keep the fish near the middle of your bar. Holding pushes your bar right. If it's the other way round for you, set `reel.invert = true`.
-* **Counting:** by default, every finished reel counts as a catch. To count only real catches, turn on `[progress]`. Set `enabled = true` and give it the progress bar region and fill colour. A reel then counts only if the progress bar was at least 85% full when it ended.
+* **Counting:** if you picked the progress bar in `calibrate`, a reel counts as a catch only if the bar was at least 85% full when it ended. Without it, the macro estimates: a reel counts if the fish stayed inside your bar at least half the time (`reel.catch_min_inside`). Escapes are logged either way.
 
 ## Wayland notes
 

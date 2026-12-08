@@ -45,6 +45,7 @@ class Macro:
         self.fail_streak = 0
         self.holding = False
         self.nav_on = False
+        self.last_inside_ratio = 0.0
         self.started = time.monotonic()
 
     # -- helpers ---------------------------------------------------------
@@ -158,6 +159,7 @@ class Macro:
         period = 1.0 / max(10, rc["loop_hz"])
         start = last_seen = time.monotonic()
         last_progress = None
+        seen = inside = 0  # frames where the fish was visible / inside our bar
         try:
             while True:
                 t0 = time.monotonic()
@@ -169,6 +171,9 @@ class Macro:
                 if r.present:
                     last_seen = now
                     hold = ctrl.update(now, r.bar, r.fish)
+                    if r.fish is not None:
+                        seen += 1
+                        inside += r.bar[0] <= r.fish <= r.bar[1]
                     self._set_hold(hold != bool(rc["invert"]))
                     if self.progress_region:
                         last_progress = progress_fraction(
@@ -183,10 +188,14 @@ class Macro:
         finally:
             self._set_hold(False)
         duration = last_seen - start
+        self.last_inside_ratio = inside / seen if seen else 0.0
         if self.progress_region:
             ok = last_progress is not None and last_progress >= self.cfg["progress"]["success_fraction"]
         else:
-            ok = duration >= 0.5
+            # No progress bar set up: the progress bar fills while the fish is in our bar and
+            # drains while it is outside, so a reel that kept the fish inside most of the time
+            # was a catch, and one that kept losing it was an escape.
+            ok = duration >= 0.5 and self.last_inside_ratio >= rc["catch_min_inside"]
         return ok, duration
 
     # -- main loop -------------------------------------------------------
@@ -200,6 +209,11 @@ class Macro:
             + f" | shake: {self.cfg['shake']['mode']}"
         )
         self.log(f"Reel region {self.reel_region}, shake region {self.shake_region}")
+        if self.progress_region:
+            self.log(f"Counting catches from the progress bar at {self.progress_region}")
+        else:
+            self.log("Counting catches from how long the fish stayed in your bar. For exact counts, "
+                     "pick the progress bar in `fisch-macro calibrate`.")
         reason = "stopped"
         try:
             for i in range(int(g["start_delay"]), 0, -1):
@@ -236,14 +250,15 @@ class Macro:
                 return
         self.fail_streak = 0
         ok, dur = self.reel()
+        how = "" if self.progress_region else f", fish in bar {self.last_inside_ratio:.0%}"
         if ok:
             self.caught += 1
             tgt = self.cfg["general"]["target_fish"]
             self.log(f"Caught #{self.caught}{'/' + str(tgt) if tgt else ''}  "
-                     f"(reel {dur:.1f}s, {self.rate():.1f} fish/min)")
+                     f"(reel {dur:.1f}s{how}, {self.rate():.1f} fish/min)")
         else:
             self.escaped += 1
-            self.log(f"Fish escaped (reel {dur:.1f}s). Escapes so far: {self.escaped}")
+            self.log(f"Fish escaped (reel {dur:.1f}s{how}). Escapes so far: {self.escaped}")
         self._sleep(self.cfg["general"]["after_catch_delay"])
 
     def finish(self, reason: str):

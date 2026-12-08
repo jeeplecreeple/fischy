@@ -6,7 +6,7 @@ import time
 import numpy as np
 
 from .config import DEFAULT_REEL_FRACTION, DEFAULT_SHAKE_FRACTION, resolve_region, save
-from .vision import read_reel
+from .vision import progress_fraction, read_reel
 
 WIN = "fisch-macro calibrate"
 
@@ -124,7 +124,7 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
             continue
         break
 
-    reel = _select("1/4  Select the REEL BAR strip (the whole track the bar moves along, keep it thin)",
+    reel = _select("1/5  Select the REEL BAR strip (the whole track the bar moves along, keep it thin)",
                    disp, scale, offset)
     if reel:
         cfg["reel"]["region"] = reel
@@ -133,15 +133,29 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     crop = shot[ry - offset[1]: ry - offset[1] + rh, rx - offset[0]: rx - offset[0] + rw]
 
     if crop.size:
-        c = _pick_color("2/4  Click on YOUR BAR (the light box you control)", crop)
+        c = _pick_color("2/5  Click on YOUR BAR (the light box you control)", crop)
         if c:
             cfg["reel"]["bar_color"] = c
-        c = _pick_color("3/4  Click on the FISH marker (thin dark line/icon)", crop)
+        c = _pick_color("3/5  Click on the FISH marker (thin dark line/icon)", crop)
         if c:
             cfg["reel"]["fish_color"] = c
         _preview(cfg, crop)
 
-    shake = _select("4/4  (Click-shake mode only) Select where SHAKE buttons pop up, or press C to skip",
+    prog = _select("4/5  Select the PROGRESS BAR (the bar that fills as you reel), or press C to skip.\n"
+                   "   With it, only real catches are counted. Without it, catches are estimated.",
+                   disp, scale, offset)
+    if prog:
+        px, py, pw, ph = prog
+        pcrop = shot[py - offset[1]: py - offset[1] + ph, px - offset[0]: px - offset[0] + pw]
+        c = _pick_color("4/5  Click on the FILLED part of the progress bar", pcrop) if pcrop.size else None
+        if c:
+            cfg["progress"].update(enabled=True, region=prog, fill_color=c)
+            frac = progress_fraction(pcrop, cfg["progress"])
+            print(f"   Progress bar reads {frac:.0%} full on this screenshot.")
+        else:
+            print("   No fill colour picked, progress bar not enabled.")
+
+    shake = _select("5/5  (Click-shake mode only) Select where SHAKE buttons pop up, or press C to skip",
                     disp, scale, offset)
     if shake:
         cfg["shake"]["region"] = shake
@@ -150,5 +164,7 @@ def calibrate(cfg: dict, path, capture, image_path: str | None = None, delay: in
     save(cfg, path)
     print(f"\nSaved to {path}")
     print(f"  reel region {cfg['reel']['region']}  bar {cfg['reel']['bar_color']}  fish {cfg['reel']['fish_color']}")
+    if cfg["progress"]["enabled"]:
+        print(f"  progress bar {cfg['progress']['region']}  fill {cfg['progress']['fill_color']}")
     print(f"  shake region {resolve_region(cfg['shake']['region'], DEFAULT_SHAKE_FRACTION, mon)}")
     print("Tip: run `fisch-macro test-reel` while reeling by hand to check tracking live.")
