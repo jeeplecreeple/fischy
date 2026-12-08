@@ -79,6 +79,9 @@ DEFAULTS: dict = {
         "fish_tolerance": 12,
         "fish_min_fill": 0.25,
         "fish_max_width": 0.04,
+        # If the calibrated colours find nothing, also try the normal white bar and grey fish
+        # (so a rod calibrated on a custom bar still plays rods with the standard bar).
+        "standard_fallback": True,
         "deadzone": 0.15,
         "lookahead": 0.15,
         "fish_coast": 0.6,
@@ -105,6 +108,7 @@ DEFAULTS: dict = {
         "read_tries": 3,
         "watch_seconds": 2.5,
         "watch_always": True,
+        "verify_catches": True,
         "poll_seconds": 2.0,
         "same_popup_seconds": 6.0,
     },
@@ -165,6 +169,7 @@ COMMENTS = {
     "quest.region": "[x, y, w, h] of the catch popup text (the fish name and its mutations)",
     "quest.stop_when": "all = stop when every [[quest_fish]] is done, any = when the first one is",
     "quest.read_delay": "Seconds after the reel ends before reading the popup",
+    "quest.verify_catches": "Once the popup area is set, use 'You just caught' to fix reels miscounted as escapes,\n# even with the quest stop off",
     "quest.watch_always": "Also glance at the popup between casts, for fish a rod passive lands at random times",
     "quest.poll_seconds": "How often to glance at the popup between casts",
     "quest.same_popup_seconds": "A line read again within this many seconds is the same catch, not a new one",
